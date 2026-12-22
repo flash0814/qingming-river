@@ -20,7 +20,7 @@ export async function createStage(canvas, { onProgress = () => {} } = {}) {
   if (!renderer.backend.isWebGPUBackend) throw new Error('WebGPU 不可用');
   const bad = []; renderer.backend.device.addEventListener('uncapturederror', e => bad.push(e.error.message));   // 著色器編不過會記在這裡,main.js 據此改放短片
   for (const k in renderer.backend._compatibility) renderer.backend._compatibility[k] = true;   // three.js 在 Android 上不給比較取樣器,但陰影、霧、塵牆的著色器都直接用它,少了就整片全黑
-  { const f = renderer.onDeviceLost; renderer.onDeviceLost = i => { f.call(renderer, i); S.sound?.ctx?.suspend(); S.onLost?.(i); }; }
+  { const f = renderer.onDeviceLost; renderer.onDeviceLost = i => { f.call(renderer, i); S.dead = true; S.sound?.ctx?.suspend(); S.onLost?.(i); }; }
   renderer.toneMapping = THREE.NoToneMapping; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.info.autoReset = false; renderer.setPixelRatio(1);
   const scene = new THREE.Scene(), overlay = new THREE.Scene(); const camera = new THREE.PerspectiveCamera(38, 1.6, 0.12, 6000); camera.coordinateSystem = THREE.WebGPUCoordinateSystem; camera._reversedDepth = true; camera.layers.enable(1);   // 第 1 層是細件,倒影不畫
   const day = new Daylight(); day.set(8.2); const shadow = env.shadow = new SunShadow(renderer, { tile: /Mobi|Android/i.test(navigator.userAgent) ? 1536 : 3072 }), casters = shadow.casters;
@@ -54,6 +54,6 @@ export async function createStage(canvas, { onProgress = () => {} } = {}) {
   window.__app = S;
   // 截圖工具用:擺鏡頭、跑幾幀再回傳。simulate:先快轉幾秒
   window.__shot = async s => { S.rigOff = !!s.cam; if (s.cam) view.pos.fromArray(s.cam); if (s.tgt) view.tgt.fromArray(s.tgt); if (s.fov) view.fov = s.fov; if (s.hour !== undefined) day.set(s.hour, s.mist ?? 0.5); if (s.dbg !== undefined) pipe.u.dbg.value = s.dbg; pipe.focus = s.focus ?? 0; if (s.focus) { pipe.dofK = 1; pipe.u.dofD.value = s.focus; } if (s.ink !== undefined) pipe.u.ink.value = s.ink; if (s.simulate) for (let t = 0; t < s.simulate; t += 0.1) for (const f of ticks) f(0.1, time += 0.1); pipe.reset = 2; for (let i = 0; i < (s.frames ?? 24); i++) { S.tick(1 / 60); await new Promise(r => setTimeout(r, 0)); } await renderer.backend.device.queue.onSubmittedWorkDone(); return 1; };
-  S.start = () => { const q = new URLSearchParams(location.search); if (!q.has('shot') || q.has('loop')) { let last = performance.now(), n = 0; S.busy = 0; const loop = t => { const t0 = performance.now(); S.tick(Math.min(0.05, Math.max(0.001, (t - last) / 1000))); last = t; if (n++ % 4 === 0) renderer.backend.device.queue.onSubmittedWorkDone().then(() => { const b = performance.now() - t0; S.busy += (b - S.busy) * (S.busy ? 0.12 : 1); }); requestAnimationFrame(loop); }; requestAnimationFrame(loop); } window.__ready = true; log('ready'); };
+  S.start = () => { const q = new URLSearchParams(location.search); if (!q.has('shot') || q.has('loop')) { let last = performance.now(), n = 0; S.busy = 0; const loop = t => { if (S.dead) return; const t0 = performance.now(); S.tick(Math.min(0.05, Math.max(0.001, (t - last) / 1000))); last = t; if (n++ % 4 === 0) renderer.backend.device.queue.onSubmittedWorkDone().then(() => { const b = performance.now() - t0; S.busy += (b - S.busy) * (S.busy ? 0.12 : 1); }); requestAnimationFrame(loop); }; requestAnimationFrame(loop); } window.__ready = true; log('ready'); };
   return S;
 }

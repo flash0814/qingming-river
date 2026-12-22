@@ -45,7 +45,7 @@ export function createUI(S, rig) {
   // 降到底還是慢:筆電的瀏覽器常常跑在內建顯示卡上,告訴對方怎麼換(一次開啟只說一次)
   function slow() {
     const b = $('#slow'), UA = navigator.userAgent, g = S.renderer.backend.device?.adapterInfo ?? {}, name = /Edg/.test(UA) ? 'Edge' : /Firefox/.test(UA) ? 'Firefox' : 'Chrome'; if (!b || b.dataset.told) return; b.dataset.told = 1;
-    b.querySelector('p').textContent = '畫面不太順。' + (/Windows/.test(UA) && g.vendor !== 'nvidia' && g.architecture !== 'xe-hpg' ? `這台電腦如果有獨立顯示卡,${name} 可能沒用到它:在 Windows 搜尋「圖形設定」,把 ${name} 設成「高效能」,再重開瀏覽器。` : '把瀏覽器視窗縮小一點會比較順。'); b.querySelector('button').onclick = () => (b.hidden = true); b.hidden = false;
+    b.querySelector('p').textContent = '畫面不太順。' + (/Windows/.test(UA) && g.vendor !== 'nvidia' && g.architecture !== 'xe-hpg' ? `這台電腦如果有獨立顯示卡，${name} 可能沒用到它：在 Windows 搜尋「圖形設定」，把 ${name} 設成「高效能」，再重開瀏覽器。` : '把瀏覽器視窗縮小一點會比較順。'); b.querySelector('button').onclick = () => (b.hidden = true); b.hidden = false;
   }
 
   S.addTick(dt => {
