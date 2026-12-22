@@ -16,6 +16,6 @@ export async function preload(onProgress = () => {}) {
   });
   const code = Promise.all(list.js.map(p => again(async () => { const r = await ask(at(p), { priority: 'high' }); if (!r.ok) throw new Error(`${r.status} ${p}`); await r.arrayBuffer(); })));
   for (const [p, size] of Object.entries(list.files)) { const q = one('assets/' + p, size); q.catch(() => {}); got.set(at('assets/' + p), q); }
-  window.fetch = async (u, o) => { const k = at(u?.url ?? u), q = got.get(k); if (q) { got.delete(k); try { return new Response(await q); } catch {} } return again(() => ask(u, o)); };
+  window.fetch = async (u, o) => { const k = at(u?.url ?? u), q = got.get(k); if (q) { got.delete(k); try { return new Response(await q); } catch {} } return again(async () => { const r = await ask(u, o); return new Response(await r.blob(), { status: r.status, headers: { 'content-type': r.headers.get('content-type') ?? '' } }); }); };
   await code;
 }
