@@ -3,7 +3,7 @@
 import { preload } from './core/load.js';
 
 const Q = new URLSearchParams(location.search), shot = Q.has('shot'), withUI = !shot || Q.has('ui'), $ = s => document.querySelector(s), rest = (ms = 16) => new Promise(r => setTimeout(r, ms));
-const UA = navigator.userAgent, phone = /Mobi|Android|iPhone|iPad/i.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1), film = async (why, e) => { window.__film = why; (await import('./ui/film.js')).film(why, e); };
+const UA = navigator.userAgent, phone = /Mobi|Android|iPhone|iPad/i.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1), film = async (why, e) => { for (let k = 0; k < 5; k++) try { const f = await import('./ui/film.js' + (k ? '?' + k : '')); window.__film = why; return f.film(why, e); } catch { await rest(400 * 2 ** k); } retry(); };   // import 失敗過的網址不會重抓,換個尾巴再試
 const say = t => { const m = $('#msg'); if (m) m.textContent = t; }; if (!withUI) for (const s of ['#intro', '#ui', '#fade']) $(s).remove();
 // 長卷展開多少:下載與布置各占一半
 let work = 0, down = 0, mb = -1; const at = k => { work = k; $('#scroll')?.style.setProperty('--w', 6 + 82 * (0.04 + 0.48 * down + 0.48 * work) + 'vw'); };
@@ -39,4 +39,8 @@ async function interface_(S) {
 }
 
 const why = shot ? null : Q.has('film') ? 'film' : Q.has('phone') ? null : phone ? 'phone' : navigator.gpu ? null : 'gpu';
-if (why) film(why); else try { const S = await build(); if (withUI) await interface_(S); else S.start(); } catch (e) { console.error(e); window.__failed = true; if (withUI) film(/WebGPU|adapter/i.test(e.message) ? 'gpu' : 'error', e.message); }
+if (why) film(why); else try { const S = await build(); if (withUI) await interface_(S); else S.start(); sessionStorage.removeItem('retry'); } catch (e) {
+  const m = String(e?.message ?? e), gpu = /WebGPU|adapter/i.test(m); console.error(e);
+  if (!gpu && /fetch|import|module|network|load failed|\b(429|5\d\d)\b/i.test(m) && retry()) await new Promise(() => {});   // 檔案沒抓齊:等重新載入
+  window.__failed = true; if (withUI) film(gpu ? 'gpu' : 'error', m);
+}

@@ -16,14 +16,18 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="./style.css">
+<script>
+// 有檔案沒抓到就重新載入,最多三次(剛啟動的 Edge 會切斷進行中的連線)。回傳 false 表示試夠了
+function retry() { let n = 3; try { n = +(sessionStorage.retry || 0); sessionStorage.retry = n + 1; } catch (e) {} if (n < 3) setTimeout(function () { location.reload(); }, 500 + 900 * n); return n < 3; }
+</script>
+<link rel="stylesheet" href="./style.css" onerror="retry()">
 <script type="importmap">{"imports":{"three":"./lib/three.webgpu.js","three/webgpu":"./lib/three.webgpu.js","three/tsl":"./lib/three.tsl.js"}}</script>
 </head>
 <body>
 <canvas id="view" tabindex="0" aria-label="清明上河圖的 3D 場景"></canvas>
 <div id="fade"></div>
 <div id="intro">
-  <div id="scroll"><div class="pic"><img src="./assets/intro.jpg" alt="〈清明上河圖〉虹橋一段"></div><i></i><i></i></div>
+  <div id="scroll"><div class="pic"><img src="./assets/intro.jpg" alt="〈清明上河圖〉虹橋一段" onerror="this.onerror = null; setTimeout(() => (this.src = this.src), 1200)"></div><i></i><i></i></div>
   <div id="card"><h1>清明上河圖</h1><p id="msg">正在展卷</p><small id="dl"></small><button id="enter">入畫</button></div>
 </div>
 <div id="ui" class="off">
@@ -42,6 +46,6 @@
   <div id="strip"><div id="marks"></div><div id="band" role="slider" aria-label="長卷導覽條" tabindex="0"><div id="here"></div></div></div>
 </div>
 <div id="slow" class="panel" hidden><p></p><button>知道了</button><a href="?film">改看短片</a></div>
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/main.js" onerror="retry()"></script>
 </body>
 </html>
