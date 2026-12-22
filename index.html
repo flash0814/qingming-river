@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>清明上河圖</title>
+<meta name="description" content="把張擇端的〈清明上河圖〉做成可以走進去的 3D 世界:虹橋、汴河、城門、街市,上千個人各忙各的。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#14100b">
+<meta property="og:type" content="website">
+<meta property="og:title" content="清明上河圖">
+<meta property="og:description" content="走進張擇端的畫裡:虹橋、汴河、城門、街市,上千個人各忙各的。用電腦開,可以自己逛。">
+<meta property="og:url" content="https://flash0814.github.io/qingming-river/">
+<meta property="og:image" content="https://flash0814.github.io/qingming-river/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{"imports":{"three":"./lib/three.webgpu.js","three/webgpu":"./lib/three.webgpu.js","three/tsl":"./lib/three.tsl.js"}}</script>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="清明上河圖的 3D 場景"></canvas>
+<div id="fade"></div>
+<div id="intro">
+  <div id="scroll"><div class="pic"><img src="./assets/intro.jpg" alt="〈清明上河圖〉虹橋一段"></div><i></i><i></i></div>
+  <div id="card"><h1>清明上河圖</h1><p id="msg">正在展卷</p><small id="dl"></small><button id="enter">入畫</button></div>
+</div>
+<div id="ui" class="off">
+  <div id="title"><span>清明上河圖</span><small id="place"></small></div>
+  <div id="side" class="panel fold">
+    <div id="modes" role="group" aria-label="鏡頭"><button data-m="orbit">環繞</button><button data-m="walk">步行</button><button data-m="scroll">畫卷</button><button data-m="tour">導覽</button><button id="more" aria-expanded="false">設定</button></div>
+    <div class="row"><div><b id="hname"></b><span id="hsub"></span><time id="clock"></time></div><input id="hour" type="range" min="0" max="24" step="0.02" aria-label="時辰"></div>
+    <div id="flowbox"><button class="sw" id="flow" title="快捷鍵 F" aria-pressed="false">時辰流轉<i></i></button><div id="rates" class="seg" role="group" aria-label="流轉速度"><button data-r="60">60×</button><button data-r="360">360×</button><button data-r="1440">1440×</button></div><small id="rtxt"></small></div>
+    <div class="row"><div><b>聲音</b><span id="vtxt"></span></div><input id="vol" type="range" min="0" max="1" step="0.01" aria-label="音量"></div>
+    <button class="sw" id="bgm" title="快捷鍵 B" aria-pressed="true">配樂<i></i></button>
+    <button class="sw" id="ink" title="快捷鍵 P" aria-pressed="false">畫意<i></i></button>
+    <div id="doom"><button id="meteor" title="快捷鍵 X" aria-pressed="false">隕石</button><button id="mend" title="快捷鍵 R" hidden>復原</button><div id="count"><b>一次幾顆</b><div class="seg" role="group" aria-label="一次幾顆隕石" title="快捷鍵 C"><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button></div></div></div>
+  </div>
+  <div id="cap" aria-live="polite"></div>
+  <div id="hint"></div>
+  <div id="strip"><div id="marks"></div><div id="band" role="slider" aria-label="長卷導覽條" tabindex="0"><div id="here"></div></div></div>
+</div>
+<div id="slow" class="panel" hidden><p></p><button>知道了</button><a href="?film">改看短片</a></div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

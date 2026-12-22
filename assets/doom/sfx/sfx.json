@@ -1,0 +1,217 @@
+{
+ "fall": {
+  "file": "fall.mp3",
+  "ch": 2,
+  "dur": 6.8,
+  "lufs": -16.7,
+  "peak": -1.2
+ },
+ "hit_land": {
+  "file": "hit_land.mp3",
+  "ch": 2,
+  "dur": 11,
+  "lufs": -13.6,
+  "peak": -1
+ },
+ "hit_house": {
+  "file": "hit_house.mp3",
+  "ch": 2,
+  "dur": 8,
+  "lufs": -17.1,
+  "peak": -2
+ },
+ "hit_water": {
+  "file": "hit_water.mp3",
+  "ch": 2,
+  "dur": 11,
+  "lufs": -14.3,
+  "peak": -1.1
+ },
+ "debris": {
+  "file": "debris.mp3",
+  "ch": 2,
+  "dur": 7,
+  "lufs": -17.9,
+  "peak": -2.1
+ },
+ "small": {
+  "file": "small.mp3",
+  "ch": 1,
+  "dur": 14.9,
+  "lufs": -18.3,
+  "peak": -1.6,
+  "cuts": [
+   [0.14, 3.2],
+   [3.48, 3.6],
+   [7.22, 3.4],
+   [10.76, 4]
+  ]
+ },
+ "whizz": {
+  "file": "whizz.mp3",
+  "ch": 1,
+  "dur": 4.31,
+  "lufs": -21.1,
+  "peak": -1.7,
+  "cuts": [
+   [0.14, 1.25],
+   [1.53, 1.25],
+   [2.92, 1.25]
+  ]
+ },
+ "thump": {
+  "file": "thump.mp3",
+  "ch": 2,
+  "dur": 12.84,
+  "lufs": -15.3,
+  "peak": -1.1,
+  "cuts": [
+   [0.14, 2.4],
+   [2.68, 2.4],
+   [5.22, 2.4],
+   [7.76, 2.4],
+   [10.3, 2.4]
+  ]
+ },
+ "rush": {
+  "file": "rush.mp3",
+  "ch": 2,
+  "dur": 2.2,
+  "lufs": -15.7,
+  "peak": -2
+ },
+ "pass": {
+  "file": "pass.mp3",
+  "ch": 2,
+  "dur": 3.6,
+  "lufs": -13.1,
+  "peak": -1,
+  "peakAt": 0.3
+ },
+ "groan": {
+  "file": "groan.mp3",
+  "ch": 2,
+  "dur": 7.86,
+  "lufs": -19.4,
+  "peak": -2.1,
+  "cuts": [
+   [0.14, 3],
+   [3.28, 1.9],
+   [5.32, 2.4]
+  ]
+ },
+ "collapse": {
+  "file": "collapse.mp3",
+  "ch": 2,
+  "dur": 12.22,
+  "lufs": -16.9,
+  "peak": -1.5,
+  "cuts": [
+   [0.14, 7.2],
+   [7.48, 4.6]
+  ]
+ },
+ "rubble": {
+  "file": "rubble.mp3",
+  "ch": 2,
+  "dur": 6.4,
+  "lufs": -16.3,
+  "peak": -2
+ },
+ "slap": {
+  "file": "slap.mp3",
+  "ch": 2,
+  "dur": 7.42,
+  "lufs": -18.1,
+  "peak": -2,
+  "cuts": [
+   [0.14, 3.8],
+   [4.08, 3.2]
+  ]
+ },
+ "fire": {
+  "file": "fire.mp3",
+  "ch": 1,
+  "dur": 20.2,
+  "lufs": -20,
+  "peak": -1.6,
+  "loop": [0.1, 20.1]
+ },
+ "rumble": {
+  "file": "rumble.mp3",
+  "ch": 2,
+  "dur": 16.2,
+  "lufs": -20,
+  "peak": -6,
+  "loop": [0.1, 16.1]
+ },
+ "alarm": {
+  "file": "alarm.mp3",
+  "ch": 1,
+  "dur": 6.2,
+  "lufs": -20,
+  "peak": -6.1,
+  "loop": [0.1, 6.1]
+ },
+ "steam": {
+  "file": "steam.mp3",
+  "ch": 1,
+  "dur": 6,
+  "lufs": -21.5,
+  "peak": -1.9
+ },
+ "ring": {
+  "file": "ring.mp3",
+  "ch": 2,
+  "dur": 5,
+  "lufs": -34.1,
+  "peak": -27.9
+ },
+ "beast": {
+  "file": "beast.mp3",
+  "ch": 1,
+  "dur": 15.64,
+  "lufs": -19,
+  "peak": -1.8,
+  "cuts": [
+   [0.14, 2.9],
+   [3.18, 2.7],
+   [6.02, 3],
+   [9.16, 3],
+   [12.3, 3.2]
+  ]
+ },
+ "scream": {
+  "file": "scream.mp3",
+  "ch": 1,
+  "dur": 13.0225,
+  "lufs": -16.5,
+  "peak": -4.7,
+  "cuts": [
+   [0.14, 1.93],
+   [2.21, 1.23],
+   [3.58, 1.0441],
+   [4.7641, 1.33],
+   [6.2341, 1.78],
+   [8.1541, 1.6684],
+   [9.9625, 1.13],
+   [11.2325, 1.65]
+  ]
+ },
+ "panic_near": {
+  "file": "panic_near.mp3",
+  "ch": 2,
+  "dur": 24.2,
+  "lufs": -20,
+  "peak": -8.6,
+  "loop": [0.1, 24.1]
+ },
+ "panic_far": {
+  "file": "panic_far.mp3",
+  "ch": 2,
+  "dur": 24.2,
+  "lufs": -20,
+  "peak": -7.4,
+  "loop": [0.1, 24.1]
+ }
+}
