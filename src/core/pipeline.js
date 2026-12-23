@@ -1,7 +1,7 @@
 // 畫面流程:陰影 → 倒影 → 主畫面(MRT)→ 環境遮蔽 → 體積霧 → 合成 → 透明物 → 時間性抗鋸齒 → 光暈 → 調色輸出。
 import * as THREE from 'three/webgpu';
 import { Fn, vec2, vec4, float, texture, sampler, uniform, uv, screenCoordinate, wgslFn } from 'three/tsl';
-import { frame, SLOT, FT, uTime, uFrame, uCamPos, uVP, uPrevVP, wIGN, wNoise3, wFbm2 } from './frame.js';
+import { frame, SLOT, FT, uTime, uFrame, uCamPos, uVP, uPrevVP, wIGN, wNoise3, wFbm2, wPall } from './frame.js';
 import { env, wSkyRad } from './shade.js';
 import { wShadow } from './shadow.js';
 import { wGlow, wWarp } from '../fx/state.js';
@@ -71,7 +71,7 @@ fn qFog(F: texture_2d<f32>, dt: texture_depth_2d, sm: texture_depth_2d, sc: samp
   let wd = textureLoad(F, vec2i(21,0), 0);
   let c = dot(dir, L.xyz);
   let ph = 0.75 * 0.0796 * (1.0 - 0.5776) / pow(1.0 + 0.5776 - 1.52 * c, 1.5) + 0.25 * 0.0796 * (1.0 - 0.04) / pow(1.04 + 0.4 * c, 1.5);
-  let amb = mix(qSkyRad(sky, ss, normalize(vec3f(dir.x, max(dir.y, 0.03), dir.z))), textureLoad(F, vec2i(25,0), 0).rgb, 0.35);
+  let amb = mix(qPall(qSkyRad(sky, ss, normalize(vec3f(dir.x, max(dir.y, 0.03), dir.z))), textureLoad(F, vec2i(24,0), 0).z), textureLoad(F, vec2i(25,0), 0).rgb, 0.35);
   let N = 26; let k = 3.2; let nz = qIGN(px, fi);
   var T = 1.0; var S = vec3f(0.0); var t0 = 0.0;
   let tm = min(tmax, 1400.0);
@@ -96,7 +96,7 @@ fn qFog(F: texture_2d<f32>, dt: texture_depth_2d, sm: texture_depth_2d, sc: samp
     if (T < 0.004) { break; }
   }
   return vec4f(S + qGlow(F, cam, dir, tmax), T);
-}`, [wWorld, wIGN, wNoise3, wSkyRad, wShadow, wGlow]);
+}`, [wWorld, wIGN, wNoise3, wSkyRad, wShadow, wGlow, wPall]);
 
 const wEdge = wgslFn(/* wgsl */`
 fn qEdge(dt: texture_depth_2d, nt: texture_2d<f32>, ip: vec2i, dim: vec2f, r: f32, uv: vec2f) -> f32 {
@@ -107,8 +107,16 @@ fn qEdge(dt: texture_depth_2d, nt: texture_2d<f32>, ip: vec2i, dim: vec2f, r: f3
   let fade = clamp(z * 900.0, 0.0, 1.0); return clamp(smoothstep(0.02, 0.10, e) + smoothstep(0.25, 0.9, en) * 0.75 * fade, 0.0, 1.0) * mix(0.45, 1.0, fade);
 }`, [wUnoct]);
 
+// 畫意不一定整片一起變:ir = (中心 uv, 已經變成真實的半徑, 邊緣多軟),半徑小於 -5 就是整片(平常)。邊界參差,像水彩滲進絹裡
+const wInkAt = wgslFn(/* wgsl */`
+fn qInkAt(ink: f32, uv: vec2f, asp: f32, ir: vec4f) -> f32 {
+  if (ir.z < -5.0 || ink < 0.002) { return ink; }
+  let p = uv * vec2f(asp, 1.0); let n = qFbm2(p * 4.2, 5) - 0.5; let f = qFbm2(p * 24.0 + 7.0, 3) - 0.5;
+  return ink * smoothstep(ir.z - ir.w, ir.z + ir.w * 0.3, length((uv - ir.xy) * vec2f(asp, 1.0)) + n * 0.55 + f * 0.09);
+}`, [wFbm2]);
+
 const wComposite = wgslFn(/* wgsl */`
-fn qComposite(sky: texture_2d<f32>, ss: sampler, cam: vec3f, nt: texture_2d<f32>, ink: f32, inv: mat4x4f, ex: f32, tm: f32, c0: texture_2d<f32>, c3: texture_2d<f32>, dt: texture_depth_2d, ao: texture_2d<f32>, fg: texture_2d<f32>, uv: vec2f, aoK: f32, dbg: f32) -> vec4f {
+fn qComposite(F: texture_2d<f32>, sky: texture_2d<f32>, ss: sampler, cam: vec3f, nt: texture_2d<f32>, ink0: f32, ir: vec4f, inv: mat4x4f, ex: f32, tm: f32, c0: texture_2d<f32>, c3: texture_2d<f32>, dt: texture_depth_2d, ao: texture_2d<f32>, fg: texture_2d<f32>, uv: vec2f, aoK: f32, dbg: f32) -> vec4f {
   let dim = vec2f(textureDimensions(dt)); let ip = vec2i(uv * dim);
   let z = textureLoad(dt, ip, 0);
   let hd = vec2f(textureDimensions(ao)); let q = uv * hd - 0.5; let b = floor(q); let f = q - b;
@@ -129,8 +137,9 @@ fn qComposite(sky: texture_2d<f32>, ss: sampler, cam: vec3f, nt: texture_2d<f32>
   if (dbg > 1.5 && dbg < 2.5) { return vec4f(am, 1.0); }
   if (dbg > 2.5 && dbg < 3.5) { return vec4f(d, 1.0); }
   // 極遠的地面融進地平線的天色
-  if (z > 0.0 && z < 0.0004) { let v = qWorld(uv, z, inv) - cam; let l = length(v); let hz = qSkyRad(sky, ss, normalize(vec3f(v.x / l, max(v.y / l, 0.012), v.z / l))); let kf = smoothstep(500.0, 1900.0, l); if (kf > 0.99) { col = hz; } else { col = mix(col, hz, kf); } }
+  if (z > 0.0 && z < 0.0004) { let v = qWorld(uv, z, inv) - cam; let l = length(v); let hz = qPall(qSkyRad(sky, ss, normalize(vec3f(v.x / l, max(v.y / l, 0.012), v.z / l))), textureLoad(F, vec2i(24, 0), 0).z); let kf = smoothstep(500.0, 1900.0, l); if (kf > 0.99) { col = hz; } else { col = mix(col, hz, kf); } }
   col = col * fo.a + fo.rgb;
+  let ink = qInkAt(ink0, uv, f32(textureDimensions(dt).x) / f32(textureDimensions(dt).y), ir);
   if (ink > 0.002) {
     // 國畫不畫投影:以環境光為主,直射只留一點體積感;水面留白,勾幾道水紋
     var ic = (am * aa * 2.3 + d * 0.24); let W = qWorld(uv, max(z, 0.00001), inv); let nr = textureLoad(nt, ip, 0); let nn = qUnoct(nr.xy);
@@ -140,7 +149,7 @@ fn qComposite(sky: texture_2d<f32>, ss: sampler, cam: vec3f, nt: texture_2d<f32>
     col = mix(col, ic * mix(0.6, 1.0, fo.a) + fo.rgb * 0.35, ink);
     let e = qEdge(dt, nt, ip, dim, max(1.0, dim.y / 1100.0), uv); let br = 0.55 + 0.45 * qNoise3(vec3f(uv * dim * 0.035, 1.0)); col *= 1.0 - 0.93 * e * br * ink * mix(0.35, 1.0, fo.a); }
   return vec4f(max(col, vec3f(0.0)), select(1.0, 0.0, z <= 0.0));   // 天空那一塊透明度留 0:之後疊上去的火與煙會把它填滿,畫意模式才分得出哪裡是空天
-}`, [wEdge, wNoise3, wWorld, wUnoct, wSkyRad]);
+}`, [wEdge, wNoise3, wWorld, wUnoct, wSkyRad, wInkAt, wPall]);
 
 const wTAA = wgslFn(/* wgsl */`
 fn qTAA(cur: texture_2d<f32>, his: texture_2d<f32>, hs: sampler, vt: texture_2d<f32>, dt: texture_depth_2d, uv: vec2f, jit: vec2f, reset: f32) -> vec4f {
@@ -216,7 +225,7 @@ fn qBokeh(t: texture_2d<f32>, s: sampler, uv: vec2f, px: vec2f, fi: f32) -> vec4
 }`, [wIGN]);
 
 const wFinal = wgslFn(/* wgsl */`
-fn qFinal(F: texture_2d<f32>, inv: mat4x4f, cam: vec3f, rt: vec3f, up: vec3f, tm: f32, t: texture_2d<f32>, b: texture_2d<f32>, s: sampler, uv0: vec2f, px: vec2f, ex: f32, bk: f32, fi: f32, sat: f32, con: f32, warm: f32, sharp: f32, dt: texture_depth_2d, soft: texture_2d<f32>, ink: f32, dof: texture_2d<f32>, dk: f32, adp: texture_2d<f32>, ak: vec2f, fl: f32, rb: vec4f, cm: texture_2d<f32>) -> vec4f {
+fn qFinal(F: texture_2d<f32>, inv: mat4x4f, cam: vec3f, rt: vec3f, up: vec3f, tm: f32, t: texture_2d<f32>, b: texture_2d<f32>, s: sampler, uv0: vec2f, px: vec2f, ex: f32, bk: f32, fi: f32, sat: f32, con: f32, warm: f32, sharp: f32, dt: texture_depth_2d, soft: texture_2d<f32>, ink0: f32, ir: vec4f, dof: texture_2d<f32>, dk: f32, adp: texture_2d<f32>, ak: vec2f, fl: f32, rb: vec4f, cm: texture_2d<f32>, gn: f32) -> vec4f {
   let wd = qWorld(uv0, 0.00002, inv) - cam; let wz = textureLoad(dt, vec2i(uv0 * vec2f(textureDimensions(dt))), 0); let uv = clamp(qWarp(F, uv0, normalize(wd), select(2000.0, distance(qWorld(uv0, max(wz, 0.00001), inv), cam), wz > 0.0), cam, rt, up, tm), vec2f(0.001), vec2f(0.999));
   let d = 1.0 / vec2f(textureDimensions(t));
   var c = textureSampleLevel(t, s, uv, 0.0).rgb;
@@ -245,6 +254,7 @@ fn qFinal(F: texture_2d<f32>, inv: mat4x4f, cam: vec3f, rt: vec3f, up: vec3f, tm
   // 分離色調:暗部偏青綠、亮部偏絹黃
   let l3 = dot(v, vec3f(0.2126, 0.7152, 0.0722));
   v = v * mix(vec3f(0.965, 1.005, 1.02), vec3f(1.02, 1.0, 0.955), smoothstep(0.05, 0.75, l3));
+  let ink = qInkAt(ink0, uv, f32(textureDimensions(t).x) / f32(textureDimensions(t).y), ir);
   if (ink > 0.002) {
     let q = uv * vec2f(textureDimensions(t)) ; let far = f32(textureLoad(dt, vec2i(uv * vec2f(textureDimensions(dt))), 0) <= 0.0) * (1.0 - clamp(textureLoad(cm, vec2i(uv * vec2f(textureDimensions(cm))), 0).a * 1.7, 0.0, 1.0));
     let so = textureSampleLevel(soft, s, uv, 0.0).rgb * ex; let sl = clamp(log2(dot(so, vec3f(0.2126, 0.7152, 0.0722)) + 0.02) * 0.16 + 0.74, 0.0, 1.0);
@@ -252,12 +262,12 @@ fn qFinal(F: texture_2d<f32>, inv: mat4x4f, cam: vec3f, rt: vec3f, up: vec3f, tm
     let weave = 0.965 + 0.035 * sin(q.x * 1.9) * sin(q.y * 1.7) + 0.03 * (qNoise3(vec3f(q * vec2f(0.9, 0.04), 2.0)) - 0.5) + 0.03 * (qNoise3(vec3f(q * vec2f(0.04, 0.9), 5.0)) - 0.5); let stain = qFbm2(uv * vec2f(3.2, 2.0), 5);
     let silk = vec3f(0.735, 0.615, 0.425) * weave * (0.86 + 0.26 * stain);
     let ch = (v - lm) / max(lm, 0.08); let wash = silk * mix(0.24, 1.08, smoothstep(0.03, 0.60, l)) * (1.0 + clamp(ch, vec3f(-0.6), vec3f(0.9)) * 0.42);
-    let sky = silk * (0.99 + 0.05 * (l - 0.6)); v = mix(v, clamp(mix(wash, sky, far * 0.92), vec3f(0.0), vec3f(1.0)), ink);
+    let sky = silk * (0.99 + 0.05 * (l - 0.6)); v = mix(v, clamp(mix(wash, sky, far * 0.92), vec3f(0.0), vec3f(1.0)), ink); if (ir.z > -5.0) { v *= 1.0 - 1.1 * ink * (ink0 - ink) / max(ink0 * ink0, 0.01); }   /* 水彩乾掉的邊 */
   }
   let g = qIGN(px + 17.0, fi) + qIGN(px.yx + 41.0, fi + 13.0) - 1.0;
-  v += g * mix(0.014, 0.006, l3);
+  v += g * mix(0.014, 0.006, l3) * gn;
   return vec4f(clamp(v, vec3f(0.0), vec3f(1.0)), 1.0);
-}`, [wIGN, wNoise3, wFbm2, wWorld, wWarp]);
+}`, [wIGN, wNoise3, wFbm2, wWorld, wWarp, wInkAt]);
 
 export function quad(name, node) {
   const m = new THREE.NodeMaterial(); m.name = name; m.fragmentNode = node; m.depthTest = m.depthWrite = false; m.fog = false; m.lights = false; m.blending = THREE.NoBlending;
@@ -271,7 +281,7 @@ export class Pipeline {
     this.scale = 1; this.jitter = new THREE.Vector2(); this.reset = 2; this.w = this.h = 0;
     this.u = {
       inv: uniform(new THREE.Matrix4()), right: uniform(new THREE.Vector3()), up: uniform(new THREE.Vector3()), projK: uniform(1), aoR: uniform(1.5), aoK: uniform(1.25),
-      jit: uniform(new THREE.Vector2()), reset: uniform(1), ex: uniform(1), bloom: uniform(0.05), sat: uniform(1.34), con: uniform(1.28), warm: uniform(0.35), sharp: uniform(0.45), dbg: uniform(0), ink: uniform(0), dofD: uniform(5), dofA: uniform(10), dofK: uniform(0), flash: uniform(0), radial: uniform(new THREE.Vector4(0.5, 0.5, 0, 0)), adK: uniform(1), adR: uniform(new THREE.Vector2(-2.1, 0.36)),
+      jit: uniform(new THREE.Vector2()), reset: uniform(1), ex: uniform(1), bloom: uniform(0.05), sat: uniform(1.34), con: uniform(1.28), warm: uniform(0.35), sharp: uniform(0.45), dbg: uniform(0), grain: uniform(1), ink: uniform(0), inkR: uniform(new THREE.Vector4(0.5, 0.5, -9, 0.2)), dofD: uniform(5), dofA: uniform(10), dofK: uniform(0), flash: uniform(0), radial: uniform(new THREE.Vector4(0.5, 0.5, 0, 0)), adK: uniform(1), adR: uniform(new THREE.Vector2(-2.1, 0.36)),
       mistMin: uniform(mist.min), mistSize: uniform(mist.size),
     };
     const depth = new THREE.DepthTexture(4, 4, F32); depth.minFilter = depth.magFilter = THREE.NearestFilter;
@@ -287,14 +297,14 @@ export class Pipeline {
     this.qAO = quad('ao', vec4(wGTAO({ dt: T(depth), nt: T(t1), uv0: uv(), px, inv: U.inv, cam: uCamPos, right: U.right, up: U.up, projK: U.projK, radius: U.aoR, fi: uFrame }), 0, 0, 1));
     this.qBlur = quad('aoBlur', vec4(wBlurAO({ t: T(this.ao0.texture), dt: T(depth), nt: T(t1), uv: uv() }), 0, 0, 1));
     this.qFog = quad('fog', wFog({ F: FT, dt: T(depth), sm: shadow.nodes.sm, sc: shadow.nodes.sc, sky: T(env.sky), ss: S(env.sky), mm: T(mist.tex), ms: S(mist.tex), uv: uv(), px, inv: U.inv, cam: uCamPos, mn: U.mistMin, sz: U.mistSize }));
-    this.qComp = quad('composite', wComposite({ sky: T(env.sky), ss: S(env.sky), cam: uCamPos, nt: T(t1), ink: U.ink, inv: U.inv, ex: U.ex, tm: uTime, c0: T(t0), c3: T(t3), dt: T(depth), ao: T(this.ao.texture), fg: T(this.fog.texture), uv: uv(), aoK: U.aoK, dbg: U.dbg }));
+    this.qComp = quad('composite', wComposite({ F: FT, sky: T(env.sky), ss: S(env.sky), cam: uCamPos, nt: T(t1), ink0: U.ink, ir: U.inkR, inv: U.inv, ex: U.ex, tm: uTime, c0: T(t0), c3: T(t3), dt: T(depth), ao: T(this.ao.texture), fg: T(this.fog.texture), uv: uv(), aoK: U.aoK, dbg: U.dbg }));
     this.qTAA = this.his.map((_, i) => quad('taa' + i, wTAA({ cur: T(this.comp.texture), his: T(this.his[1 - i].texture), hs: S(this.his[1 - i].texture), vt: T(t2), dt: T(depth), uv: uv(), jit: U.jit, reset: U.reset })));
     this.qDown = this.bd.map((_, i) => i ? quad('bd' + i, wDown({ t: T(this.bd[i - 1].texture), s: S(this.bd[i - 1].texture), uv: uv(), first: 0 })) : null);
     this.qDown0 = this.his.map((h, i) => quad('bd0' + i, wDown({ t: T(h.texture), s: S(h.texture), uv: uv(), first: 1 })));
     this.qUp = this.bu.map((_, i) => { const lower = i === 4 ? this.bd[5] : this.bu[i + 1]; return quad('bu' + i, wUp({ t: T(this.bd[i].texture), b: T(lower.texture), s: S(lower.texture), uv: uv(), k: 0.62 })); });
     this.coc = rtOf(); this.bok = rtOf(); this.qCoc = this.his.map((h, i) => quad('coc' + i, wCoc({ t: T(h.texture), s: S(h.texture), dt: T(depth), uv: uv(), inv: U.inv, cam: uCamPos, fd: U.dofD, A: U.dofA }))); this.qBok = quad('bokeh', wBokeh({ t: T(this.coc.texture), s: S(this.coc.texture), uv: uv(), px, fi: uFrame })); this.focus = 0; this.dofK = 0;
     this.adp = [rtOf(), rtOf()]; this.qAd = this.adp.map((_, i) => quad('adapt' + i, wAdapt({ b: T(this.bd[4].texture), s: S(this.bd[4].texture), prev: T(this.adp[1 - i].texture), ex: U.ex, k: U.adK })));
-    this.finalArgs = i => ({ F: FT, inv: U.inv, cam: uCamPos, rt: U.right, up: U.up, tm: uTime, adp: T(this.adp[i].texture), ak: U.adR, fl: U.flash, rb: U.radial, cm: T(this.comp.texture), dof: T(this.bok.texture), dk: U.dofK, t: T(this.his[i].texture), b: T(this.bu[0].texture), s: S(this.his[i].texture), uv0: uv(), px, ex: U.ex, bk: U.bloom, fi: uFrame, sat: U.sat, con: U.con, warm: U.warm, sharp: U.sharp, dt: T(depth), soft: T(this.bd[1].texture), ink: U.ink });
+    this.finalArgs = i => ({ F: FT, inv: U.inv, cam: uCamPos, rt: U.right, up: U.up, tm: uTime, adp: T(this.adp[i].texture), ak: U.adR, fl: U.flash, rb: U.radial, cm: T(this.comp.texture), dof: T(this.bok.texture), dk: U.dofK, t: T(this.his[i].texture), b: T(this.bu[0].texture), s: S(this.his[i].texture), uv0: uv(), px, ex: U.ex, bk: U.bloom, fi: uFrame, sat: U.sat, con: U.con, warm: U.warm, sharp: U.sharp, dt: T(depth), soft: T(this.bd[1].texture), ink0: U.ink, ir: U.inkR, gn: U.grain });
     this.qFinal = this.his.map((_, i) => quad('final' + i, wFinal(this.finalArgs(i))));
     this.beforeMain = []; this.afterFog = []; this.halves = [];   // 掛鉤:主畫面之前、霧之後;halves 跟著半解析度改大小的畫布
   }

@@ -39,7 +39,9 @@ function retry() { let n = 3; try { n = +(sessionStorage.retry || 0); sessionSto
     <div class="row"><div><b>聲音</b><span id="vtxt"></span></div><input id="vol" type="range" min="0" max="1" step="0.01" aria-label="音量"></div>
     <button class="sw" id="bgm" title="快捷鍵 B" aria-pressed="true">配樂<i></i></button>
     <button class="sw" id="ink" title="快捷鍵 P" aria-pressed="false">畫意<i></i></button>
-    <div id="doom"><button id="meteor" title="快捷鍵 X" aria-pressed="false">隕石</button><button id="mend" title="快捷鍵 R" hidden>復原</button><div id="count"><b>一次幾顆</b><div class="seg" role="group" aria-label="一次幾顆隕石" title="快捷鍵 C"><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button></div></div></div>
+    <div id="doom"><button id="meteor" title="快捷鍵 X" aria-pressed="false">隕石</button><button id="mend" title="快捷鍵 R" hidden>復原</button>
+      <div class="row" title="快捷鍵 C 加一顆,Shift+C 減一顆"><div><b>一次幾顆</b><span id="nsub"></span><span id="ntxt"></span></div><input id="num" type="range" min="1" step="1" value="1" aria-label="一次幾顆隕石"></div>
+      <div class="row" title="快捷鍵 V 加一級,Shift+V 減一級"><div><b>大小</b><span id="lsub"></span><span id="ltxt"></span></div><input id="lv" type="range" min="1" step="1" value="1" aria-label="隕石大小"></div></div>
   </div>
   <div id="cap" aria-live="polite"></div>
   <div id="hint"></div>

@@ -5,8 +5,8 @@ import * as THREE from 'three/webgpu';
 import { attribute, varying, texture, sampler, texture3D, uniform, vec4, wgslFn, positionGeometry, cameraViewMatrix, cameraProjectionMatrix, screenCoordinate } from 'three/tsl';
 import { FT, uCamPos, uTime, wIGN } from '../core/frame.js';
 import { wWorld } from '../core/pipeline.js';
-import { K, wSurgeAt } from './state.js';
-import { surgeArgs } from './sprites.js';
+import { K } from './state.js';
+import { surgeArgs, wVeil } from './sprites.js';
 import { Fluid } from './fluid.js';
 
 const CAP = 128, TX = 48, TY = 80;
@@ -37,8 +37,8 @@ fn qFlame(F: texture_2d<f32>, vt: texture_3d<f32>, vs: sampler, nt: texture_3d<f
     let t = t0 + ds * (f32(i) + j); let q = o + d * t; let wp = cam + dir * t; let w = textureSampleLevel(nt, ns, vec3f(wp.x, wp.y - time * 2.2, wp.z) * 0.42 / max(A.w * 0.38, 0.5) + B.z, 0.0).rg - 0.5; let e = vec3f(clamp(q.x + 0.5 + w.x * 0.050, 0.012, 0.988) * 0.5, clamp(q.y + w.y * 0.030, 0.008, 0.99), clamp(q.z + 0.5 - w.y * 0.050, 0.012, 0.988) * 0.5) + tile;
     let v = textureSampleLevel(vt, vs, e, 0.0); let h = clamp(v.x * (1.0 + 0.55 * w.x), 0.0, 1.0) * smoothstep(0.005, 0.085, q.y + w.x * 0.10 - dot(q.xz, q.xz) * 0.10); if (h + v.y < 0.02) { continue; } let k = ds / A.w; let sm = 1.0 - exp(-(v.y * 2.6 + h * 1.5) * k); L += T * qHeat(h) * k; T *= 1.0 - sm; wt += h * k; far += t * h * k; if (T < 0.05) { break; }
   }
-  let dd = select(t0, far / max(wt, 1e-4), wt > 1e-4); let gd = qSurgeAt(F, g0, g1, g2, g3, gs, px / dim, dd, Z); let near = smoothstep(0.3, 1.6, dd); let al = (1.0 - T) * 0.85 * near * C.y; return vec4f((L * (C.y * 92.0 * gain) * near + vec3f(0.006, 0.0052, 0.0045) * al) * gd.a + gd.rgb * al, al);
-}`, [wWorld, wIGN, wHeat, wSurgeAt]);
+  let dd = select(t0, far / max(wt, 1e-4), wt > 1e-4); let gd = qVeil(F, g0, g1, g2, g3, gs, px / dim, dd, Z); let near = smoothstep(0.3, 1.6, dd); let al = (1.0 - T) * 0.85 * near * C.y; return vec4f((L * (C.y * 92.0 * gain) * near + vec3f(0.006, 0.0052, 0.0045) * al) * gd.a + gd.rgb * al, al);
+}`, [wWorld, wIGN, wHeat, wVeil]);
 
 export class Flames {
   // noise:128³ 的雜訊貼圖(surge 載的那張),拿來補格子以下的細碎

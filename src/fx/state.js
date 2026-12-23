@@ -6,7 +6,7 @@ import { frame, wNoise3, wNoise2, wIGN } from '../core/frame.js';
 
 // 欄位:HEAD [光數, 燒焦數, 有影的強光 0/1, 衝擊波數];LIGHT 每盞兩格 [位置, 範圍][顏色, 光源半徑²];BURN 每處兩格 [中心, 半徑][秒數, 餘溫 0~1, 種類(0 地、1 屋), 種子]
 // BOLT [位置, 半徑²][顏色, 陰影格寬] 加四格矩陣;SHOCK 每道兩格 [中心, 秒數][強度, 半徑係數, 次方, 1/次方];RING 每圈塵牆四格(見 surge.js)
-export const K = { HEAD: 160, LIGHT: 161, BOLT: 217, WAVE: 232, GLOW: 240, BURN: 256, SHOCK: 300, RINGN: 319, RING: 320 }, MAXL = 16, MAXB = 20, MAXS = 8, MAXR = 6, MAXW = 6;
+export const K = { HEAD: 160, LIGHT: 161, BOLT: 217, WAVE: 232, GLOW: 240, BURN: 256, SHOCK: 300, RINGN: 319, RING: 320 }, MAXL = 16, MAXB = 20, MAXS = 8, MAXW = 6;
 
 // 衝擊波走多遠:半徑 = A × 秒^POW。剛開始極快,越遠越慢;塵牆、折射、草木、人群、音效都照這條算
 export const POW = 0.46, WAVE_A = 60, waveR = (A, t) => t > 0 ? A * t ** POW : 0, waveT = (A, r) => (Math.max(0, r) / A) ** (1 / POW);
@@ -19,7 +19,9 @@ export const fx = {
     const G = this.gain;   // 火光照畫面的曝光縮放:夜裡曝光高,同樣的火不必那麼亮
     const L = this.lights; if (L.length > MAXL) { for (const l of L) l.k = (l.r + l.g + l.b) / (400 + (l.x - cam.x) ** 2 + (l.y - cam.y) ** 2 + (l.z - cam.z) ** 2); L.sort((a, b) => b.k - a.k); }
     const n = Math.min(MAXL, L.length); for (let i = 0; i < n; i++) { const l = L[i]; frame.set(K.LIGHT + i * 2, l.x, l.y, l.z, l.range); frame.set(K.LIGHT + i * 2 + 1, l.r * G, l.g * G, l.b * G, l.size * l.size); }
-    const B = this.burns, m = Math.min(MAXB, B.length); for (let i = 0; i < m; i++) { const b = B[B.length - m + i]; frame.set(K.BURN + i * 2, b.x, b.y, b.z, b.R * Math.min(1, b.age * 5 + 0.05)); frame.set(K.BURN + i * 2 + 1, b.age, b.heat * Math.min(1, b.age * 0.6), b.type, b.seed); }
+    // 剛燒開的逐處算,攤開之後蓋進焦痕圖(scar.js),不佔名額;城樓高處的留著,太多了才把最舊的蓋下去
+    if (this.scar) { this.scar.tick(dt); let n = 0; for (const b of this.burns) if (!b.baked) { n++; if (b.age > 0.21 && this.scar.fits(b)) { this.scar.burn(b); b.baked = true; } } for (const b of this.burns) if (n > MAXB - 4 && !b.baked && b.age > 0.21) { this.scar.burn(b); b.baked = true; n--; } }
+    const B = this.burns.filter(b => !b.baked), m = Math.min(MAXB, B.length); for (let i = 0; i < m; i++) { const b = B[B.length - m + i]; frame.set(K.BURN + i * 2, b.x, b.y, b.z, b.R * Math.min(1, b.age * 5 + 0.05)); frame.set(K.BURN + i * 2 + 1, b.age, b.heat * Math.min(1, b.age * 0.6), b.type, b.seed); }
     const S = this.shocks, q = Math.min(MAXS, S.length); for (let i = 0; i < q; i++) { const s = S[S.length - q + i]; frame.set(K.SHOCK + i * 2, s.x, s.y, s.z, s.age); frame.set(K.SHOCK + i * 2 + 1, s.k, s.A, POW, 1 / POW); }
     const W = this.waves, w = Math.min(MAXW, W.length); for (let i = 0; i < w; i++) { const o = W[i]; frame.set(K.WAVE + i, o.x, o.z, o.age, o.k); } frame.set(K.GLOW, w, 0.0005 + this.dust * 0.0016, 0.26 / this.expo, G);
     const b = this.bolt; frame.set(K.HEAD, n, m, b ? 1 : 0, q); if (b) { frame.set(K.BOLT, b.x, b.y, b.z, b.size * b.size); frame.set(K.BOLT + 1, b.r * G, b.g * G, b.b * G, b.shadow ? 1 : 0); }
@@ -60,16 +62,23 @@ fn qFxLit(F: texture_2d<f32>, sm: texture_depth_2d, sc: sampler_comparison, P: v
 
 // 燒焦與餘燼:[顏色, 粗糙][自發光, 焦的程度]
 export const wBurn = wgslFn(/* wgsl */`
-fn qBurn(F: texture_2d<f32>, P: vec3f, A: vec3f, R: f32, ct: texture_3d<f32>, cs: sampler, O: vec4f, D: vec4f) -> mat4x4f {
-  let H = textureLoad(F, vec2i(${K.HEAD}, 0), 0); let c = i32(H.y); var k = 0.0; var e = 0.0; if (c == 0 && D.w < 0.5) { return mat4x4f(vec4f(A, R), vec4f(0.0), vec4f(0.0), vec4f(0.0)); }
+fn qBurn(F: texture_2d<f32>, P: vec3f, A0: vec3f, R: f32, ct: texture_3d<f32>, cs: sampler, O: vec4f, D: vec4f, sc: texture_2d<f32>, ss: sampler, W: vec4f) -> mat4x4f {
+  let H = textureLoad(F, vec2i(${K.HEAD}, 0), 0); let c = i32(H.y); var k = 0.0; var e = 0.0; var A = A0; if (c == 0 && D.w < 0.5 && W.x < 0.5) { return mat4x4f(vec4f(A, R), vec4f(0.0), vec4f(0.0), vec4f(0.0)); }
   for (var i = 0; i < c; i++) {
     let a = textureLoad(F, vec2i(${K.BURN} + i * 2, 0), 0); let d = P - a.xyz; let b = textureLoad(F, vec2i(${K.BURN + 1} + i * 2, 0), 0); let g = b.z < 0.5; let r = select(length(d), length(vec3f(d.x, d.y * 0.6, d.z)), g) / a.w; if (r > 1.7) { continue; }
     let n = qNoise3(P * 0.8 + b.w) * 0.55 + qNoise3(P * 2.9 + b.w) * 0.30 + qNoise3(P * 9.0) * 0.15; let ang = atan2(d.z, d.x); let ray = select(0.0, (qNoise2(vec2f(ang * 5.5 + b.w, 1.5)) * 0.65 + qNoise2(vec2f(ang * 17.0, 4.5)) * 0.35 - 0.42) * 0.85, g);
     let q = smoothstep(1.12, 0.42, r + (n - 0.5) * 0.75 - ray); k = max(k, q);
     let cr = qNoise3(P * 3.7 + 11.0); let vein = smoothstep(0.075, 0.0, abs(cr - 0.5)) * smoothstep(0.35, 0.65, qNoise3(P * 1.3 + 5.0)); let hot = b.y * smoothstep(select(0.95, 0.62, g), 0.12, r) * (0.7 + 0.3 * sin(b.x * 5.0 + n * 40.0)); e = max(e, hot * (vein * 1.0 + 0.9 * smoothstep(0.66, 0.80, qNoise3(P * 6.3))));
   }
+  // 焦痕圖:離中心多近、餘燼還剩幾成。外面一圈草葉先烤黃
+  if (W.x > 0.5) { let s = textureSampleLevel(sc, ss, (P.xz + vec2f(320.0, 240.0)) / vec2f(640.0, 400.0), 0.0); if (s.x > 0.004) {
+    let n = qNoise3(P * 0.8 + 7.0) * 0.55 + qNoise3(P * 2.9 + 7.0) * 0.30 + qNoise3(P * 9.0) * 0.15; let r = 1.7 - s.x + max(P.y - 9.0, 0.0) * 0.05; let q = smoothstep(1.12, 0.42, r + (n - 0.5) * 0.75); k = max(k, q);
+    let dry = smoothstep(1.62, 0.98, r + (n - 0.5) * 0.5) * smoothstep(0.55, 0.32, A.b / max(A.g, 1e-3)); if (dry > 0.0) { let l = dot(A, vec3f(0.3, 0.6, 0.1)); A = mix(A, l * mix(vec3f(1.62, 1.08, 0.46), vec3f(0.62, 0.42, 0.24), smoothstep(1.25, 0.85, r + (n - 0.5) * 0.4)), dry * 0.88); }
+    let h = clamp((s.y - W.y) / 80.0, 0.0, 1.0); if (h > 0.0) { let cr = qNoise3(P * 3.7 + 11.0); let vein = smoothstep(0.075, 0.0, abs(cr - 0.5)) * smoothstep(0.35, 0.65, qNoise3(P * 1.3 + 5.0)); let hot = s.z * h * min(1.0, (1.0 - h) * 48.0) * (0.7 + 0.3 * sin(h * 400.0 + n * 40.0)); var g = vein + 0.9 * smoothstep(0.66, 0.80, qNoise3(P * 6.3));
+      // 大坑:底下是一道道大裂縫,燙的地方聚成一灘一灘,細碎的火星少
+      let dp = clamp(s.w - 1.0, 0.0, 1.0); if (dp > 0.0) { let w = P.xz + (vec2f(qNoise2(P.xz * 0.35), qNoise2(P.xz * 0.35 + 19.0)) - 0.5) * 3.2; let c1 = abs(qNoise2(w * 0.42) - 0.5); let c2 = abs(qNoise2(w * 1.15 + 7.0) - 0.5); let pool = smoothstep(0.42, 0.72, qNoise2(w * 0.13 + 3.0) * 0.7 + qNoise2(w * 0.5) * 0.3); g = mix(g, (smoothstep(0.045, 0.0, c1) * 1.5 + smoothstep(0.035, 0.0, c2) * 0.6) * (0.25 + 1.0 * pool) + g * 0.35 * pool, dp); } e = max(e, hot * g); } } }
   // 火沿著木頭燒過的地方
-  if (D.w > 0.5) { let q = (P - O.xyz) / D.xyz; if (all(q > vec3f(0.0)) && all(q < vec3f(1.0))) { if (textureSampleLevel(ct, cs, q, 0.0).r > 0.004) { let v = textureSampleLevel(ct, cs, q + (vec3f(qNoise3(P * 1.3), qNoise3(P * 1.3 + 17.0), qNoise3(P * 1.3 + 31.0)) - 0.5) * 1.5 / D.xyz, 0.0).rg; let n = qNoise3(P * 2.3 + 3.0) * 0.6 + qNoise3(P * 7.1) * 0.4; let q2 = smoothstep(0.30, 0.62, v.x + (n - 0.5) * 0.55); k = max(k, q2); let cr = qNoise3(P * 4.9 + 11.0); let vein = smoothstep(0.10, 0.0, abs(cr - 0.5)); let rim = q2 * (1.0 - q2) * 4.0; e = max(e, v.y * (vein * smoothstep(0.35, 0.7, qNoise3(P * 1.9 + 5.0)) + 0.55 * rim + 0.7 * smoothstep(0.64, 0.80, qNoise3(P * 8.3))) * (0.7 + 0.3 * sin(D.w + n * 40.0 + textureLoad(F, vec2i(0, 0), 0).w * 6.0)) * 0.8); } } }
+  if (D.w > 0.5) { let q = (P - O.xyz) / D.xyz; if (all(q > vec3f(0.0)) && all(q < vec3f(1.0))) { if (textureSampleLevel(ct, cs, q, 0.0).r > 0.004) { let v = textureSampleLevel(ct, cs, q + (vec3f(qNoise3(P * 1.3), qNoise3(P * 1.3 + 17.0), qNoise3(P * 1.3 + 31.0)) - 0.5) * max(1.5, O.w * 1.7) / D.xyz, 0.0).rg; let n = qNoise3(P * 2.3 + 3.0) * 0.6 + qNoise3(P * 7.1) * 0.4; let q2 = smoothstep(0.30, 0.62, v.x + (n - 0.5) * 0.55); k = max(k, q2); let cr = qNoise3(P * 4.9 + 11.0); let vein = smoothstep(0.10, 0.0, abs(cr - 0.5)); let rim = q2 * (1.0 - q2) * 4.0; e = max(e, v.y * (vein * smoothstep(0.35, 0.7, qNoise3(P * 1.9 + 5.0)) + 0.55 * rim + 0.7 * smoothstep(0.64, 0.80, qNoise3(P * 8.3))) * (0.7 + 0.3 * sin(D.w + n * 40.0 + textureLoad(F, vec2i(0, 0), 0).w * 6.0)) * 0.8); } } }
   return mat4x4f(vec4f(mix(A, vec3f(0.017, 0.0145, 0.0125) * (0.6 + 0.9 * qNoise3(P * 5.0)), k * 0.94), mix(R, 0.94, k)), vec4f(vec3f(1.0, 0.20, 0.028) * e * 16.0 * textureLoad(F, vec2i(${K.GLOW}, 0), 0).w, k), vec4f(0.0), vec4f(0.0));
 }`, [wNoise3, wNoise2]);
 
@@ -79,7 +88,7 @@ fn qShock(F: texture_2d<f32>, p: vec3f, amp: f32, back: f32) -> vec3f {
   let c = i32(textureLoad(F, vec2i(${K.HEAD}, 0), 0).w); var o = vec3f(0.0); if (c == 0) { return o; }
   for (var i = 0; i < c; i++) {
     let a = textureLoad(F, vec2i(${K.SHOCK} + i * 2, 0), 0); let b = textureLoad(F, vec2i(${K.SHOCK + 1} + i * 2, 0), 0); let d = p - a.xyz; let r = max(length(d.xz), 0.5); let t = a.w - back - pow(r / b.y, b.w); if (t < 0.0) { continue; }
-    let e = (1.0 - exp(-t * 26.0)) * exp(-t * 1.9) * cos(min(t * 5.2, 40.0)) ; o += vec3f(d.x / r, -0.12, d.z / r) * (e * b.x * amp / (1.0 + r * r / 1400.0));
+    let e = (1.0 - exp(-t * 26.0)) * exp(-t * 1.9) * cos(min(t * 5.2, 40.0)) ; let z = max(b.x / 1.8, 1.0); o += vec3f(d.x / r, -0.12, d.z / r) * (e * min(b.x, 1.8 + 0.35 * (z - 1.0)) * amp / (1.0 + r * r / (1400.0 * z * z)));
   }
   return o;
 }`);
@@ -93,14 +102,14 @@ fn qSurgeAt(F: texture_2d<f32>, t0: texture_2d<f32>, t1: texture_2d<f32>, t2: te
   let b = textureSampleLevel(t1, s, uv, 0.0); if (d < Z.y) { return mix(a, b, (d - Z.x) / (Z.y - Z.x)); } let c = textureSampleLevel(t2, s, uv, 0.0); if (d < Z.z) { return mix(b, c, (d - Z.y) / (Z.z - Z.y)); } return mix(c, textureSampleLevel(t3, s, uv, 0.0), clamp((d - Z.z) / 45.0, 0.0, 1.0));
 }`);
 
-// 落水的浪:一圈圈往外推。height 給船(CPU),qSwell 給水面的斜率與泡沫。波速 5.4 公尺/秒
+// 落水的浪:一圈圈往外推。height 給船(CPU),qSwell 給水面的斜率與泡沫。波速 5.4 公尺/秒。k 大於 1 是大隕石:波長 ×√k、波速 ×k^¼、高度 ×√k,退得慢、傳得遠
 const C = 5.4;
-export function swell(x, z) { let h = 0; for (const o of fx.waves) { const r = Math.hypot(x - o.x, z - o.z), f = C * o.age, q = (r - f) / (3 + o.age * 0.9); if (q > 3 || q < -7) continue; h += o.k * 1.25 * Math.exp(-(q > 0 ? q * q : q * q * 0.12)) * Math.exp(-o.age * 0.17) / (1 + r * 0.035) * Math.sin((f - r) * 0.95); } return h; }
+export function swell(x, z) { let h = 0; for (const o of fx.waves) { const w = Math.max(1, o.k) ** 0.5, v = w ** 0.5, r = Math.hypot(x - o.x, z - o.z), f = C * v * o.age, q = (r - f) / ((3 + o.age * 0.9) * v); if (q > 3 || q < -7) continue; h += Math.min(o.k, w) * 1.25 * Math.exp(-(q > 0 ? q * q : q * q * 0.12)) * Math.exp(-o.age * 0.17 / v) / (1 + r * 0.035 / w) * Math.sin((f - r) * 0.95 / w); } return h; }
 export const wSwell = wgslFn(/* wgsl */`
 fn qSwell(F: texture_2d<f32>, p: vec2f) -> vec3f {
   let n = i32(textureLoad(F, vec2i(${K.GLOW}, 0), 0).x); var o = vec3f(0.0); if (n == 0) { return o; }
-  for (var i = 0; i < n; i++) { let a = textureLoad(F, vec2i(${K.WAVE} + i, 0), 0); let d = p - a.xy; let r = max(length(d), 0.3); let f = ${C} * a.z; let q = (r - f) / (3.0 + a.z * 0.9); let nz = qNoise2(p * 0.55 + a.xy) - 0.5; let e = a.w * exp(-select(q * q * 0.12, q * q, q > 0.0)) * exp(-a.z * 0.17) / (1.0 + r * 0.035); let ph = (f - r) * 0.95 + nz * 1.6;
-    let c1 = exp(-a.z * 0.24) * smoothstep(13.0 * sqrt(a.w) + 2.0, 1.5, r + nz * 6.0); o += vec3f(d / r * (-cos(ph) * e * 1.05) + vec2f(qNoise2(p * 1.9 + a.z * 1.7) - 0.5, qNoise2(p.yx * 2.1 - a.z * 1.5) - 0.5) * c1 * 1.4, clamp(e * smoothstep(0.35, 0.95, sin(ph) + nz * 1.2) * 0.9 + c1 * (0.75 + nz), 0.0, 1.0)); }
+  for (var i = 0; i < n; i++) { let a = textureLoad(F, vec2i(${K.WAVE} + i, 0), 0); let d = p - a.xy; let r = max(length(d), 0.3); let w = sqrt(max(a.w, 1.0)); let v = sqrt(w); let f = ${C} * v * a.z; let q = (r - f) / ((3.0 + a.z * 0.9) * v); let nz = qNoise2(p * 0.55 / v + a.xy) - 0.5; let e = min(a.w, 1.0 + 0.4 * (w - 1.0)) * exp(-select(q * q * 0.12, q * q, q > 0.0)) * exp(-a.z * 0.17 / v) / (1.0 + r * 0.035 / w); let ph = (f - r) * 0.95 / w + nz * 1.6;
+    let c1 = exp(-a.z * 0.24 / v) * smoothstep(13.0 * w * sqrt(min(a.w, 1.0)) + 2.0, 1.5, r + nz * 6.0 * v); o += vec3f(d / r * (-cos(ph) * e * 1.05) + vec2f(qNoise2(p * 1.9 + a.z * 1.7) - 0.5, qNoise2(p.yx * 2.1 - a.z * 1.5) - 0.5) * c1 * 1.4, clamp(e * smoothstep(0.35, 0.95, sin(ph) + nz * 1.2) * 0.9 + c1 * (0.75 + nz), 0.0, 1.0)); }
   return o;
 }`, [wNoise2]);
 
@@ -115,8 +124,10 @@ fn qGlow(F: texture_2d<f32>, cam: vec3f, dir: vec3f, tm: f32) -> vec3f {
 // 畫面扭曲:衝擊波的折射環、火上的熱浪
 export const wWarp = wgslFn(/* wgsl */`
 fn qWarp(F: texture_2d<f32>, uv: vec2f, dir: vec3f, tm: f32, cam: vec3f, rt: vec3f, up: vec3f, t: f32) -> vec2f {
-  let H = textureLoad(F, vec2i(${K.HEAD}, 0), 0); var o = vec2f(0.0); let ns = i32(H.w); let nl = i32(H.x); if (ns + nl == 0) { return uv; }
-  for (var i = 0; i < ns; i++) { let a = textureLoad(F, vec2i(${K.SHOCK} + i * 2, 0), 0); let b = textureLoad(F, vec2i(${K.SHOCK + 1} + i * 2, 0), 0); let R = b.y * pow(max(a.w, 0.0), b.z) * 1.12; if (R > 170.0) { continue; } let v = a.xyz - cam; let t0 = dot(v, dir); let h = sqrt(max(dot(v, v) - t0 * t0, 0.01)); let x = (h - R) / (1.6 + R * 0.055); if (t0 < 0.0 || t0 - R * 0.3 > tm || abs(x) > 3.0) { continue; } let q = (cam + dir * t0 - a.xyz) / h; o += vec2f(dot(q, rt), -dot(q, up)) * (x * exp(-x * x) * b.x * exp(-a.w * 2.3) * -0.032); }
+  let H = textureLoad(F, vec2i(${K.HEAD}, 0), 0); var o = vec2f(0.0); var fold = 0.0; let ns = i32(H.w); let nl = i32(H.x); if (ns + nl == 0) { return uv; }
+  for (var i = 0; i < ns; i++) { let a = textureLoad(F, vec2i(${K.SHOCK} + i * 2, 0), 0); let b = textureLoad(F, vec2i(${K.SHOCK + 1} + i * 2, 0), 0); let z = max(b.y / 60.0, 1.0); let R = b.y * pow(max(a.w, 0.0), b.z) * 1.12; let Rm = 170.0 * z; if (R > Rm) { continue; } let v = a.xyz - cam; let t0 = dot(v, dir); let h = sqrt(max(dot(v, v) - t0 * t0, 0.01)); let wd = 1.6 + R * 0.055; let x = (h - R) / wd; if (t0 < 1.0 || t0 - R * 0.3 > tm || abs(x) > 3.0) { continue; } let q = (cam + dir * t0 - a.xyz) / h;
+    // 位移不能比環在畫面上的寬度還大,否則同一塊景物會被重複取到,拉成一道道紋;大半徑、好幾道同時的時候最容易
+    let lim = 0.26 * wd / t0; let am = min(b.x * exp(-a.w * 2.3 / pow(z, 0.65)) * 0.032, lim) * smoothstep(Rm, Rm * 0.55, R); fold += am / lim; o += vec2f(dot(q, rt), -dot(q, up)) * (x * exp(-x * x) * -am); } o /= max(1.0, fold);
   for (var i = 0; i < nl; i++) { let a = textureLoad(F, vec2i(${K.LIGHT} + i * 2, 0), 0); let v = a.xyz - cam; let l = max(length(v.xz), 1.0); let t0 = l / max(length(dir.xz), 0.05); if (t0 > tm + 2.0 || t0 > 120.0) { continue; } let p = cam + dir * t0; let y = p.y - a.y; let w = a.w * 0.075; let m = exp(-dot(p.xz - a.xz, p.xz - a.xz) / (w * w)) * smoothstep(-0.5, 1.0, y) * smoothstep(w * 7.0, w * 1.5, y); if (m > 0.01) { o += (vec2f(qNoise3(vec3f(p.x * 1.7 + p.z, p.y * 1.4 - t * 3.6, t * 0.7)), qNoise3(vec3f(p.x * 1.7 + 9.0, p.y * 1.4 - t * 3.6, p.z * 1.7))) - 0.5) * (m * 0.16 / max(t0, 6.0)); } }
   o *= min(1.0, 0.017 / max(length(o), 1e-5)); let e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)); return uv + o * smoothstep(0.0, 0.09, e);   // 靠近畫面邊緣收掉,免得拉出橫紋
 }`, [wNoise3]);

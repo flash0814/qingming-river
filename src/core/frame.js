@@ -60,6 +60,8 @@ fn qFbm2(p0: vec2f, oct: i32) -> f32 {
   for (var i = 0; i < oct; i++) { s += a * qNoise2(p); n += a; p = mat2x2f(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; }
   return s / n;
 }`, [wNoise2]);
+// 塵埃遮日時的天色:k 0~1,轉成濁黃的灰。k 放在 SLOT.NIGHT 的第三個數(見 daylight.js 的 veil)
+export const wPall = wgslFn(/* wgsl */`fn qPall(c: vec3f, k: f32) -> vec3f { return mix(c, dot(c, vec3f(0.3, 0.5, 0.2)) * vec3f(0.80, 0.55, 0.30), min(k * 1.05, 0.95)); }`);
 export const wNoise3 = wgslFn(/* wgsl */`
 fn qNoise3(p: vec3f) -> f32 {
   let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);

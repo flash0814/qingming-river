@@ -35,18 +35,18 @@ function river(D, sb) {
   const big = new Ship(D, 'dramaShip', { seed: 7 }, { s: sb - 21, state: 'sail', crew: {}, sound: 'boat_drama' }), shout = emit('commotion', 8, 4, 5, 0); let T = 72;
   const sc = new Ship(D, 'cargoShip', { seed: 31, load: 0.8, mast: 'none', sculls: 2 }, { s: sb + 262, off: -3, rev: true, state: 'sail', crew: { skip: ['pole'] }, sound: 'boat_big_s' }); sc.run = sb - 62;   // 橋後一段兩岸都泊著船,只夠一條大船走中線;兩條大船在更上游的寬處錯身
   D.big = big; D.scenes.push((dt, t) => {
-    if (T < 440) T += dt; else { const a = R.at(sb - 66, q); if (sc.run < sb - 92 && !D.seen(big.v.pos.x, 4, big.v.pos.z, 14) && !D.seen(a.x, 4, a.z, 14)) T = 0; }
+    if (T < 440) T += dam(D, big) ? 0 : dt; else { const a = R.at(sb - 66, q); if (sc.run < sb - 92 && !D.seen(big.v.pos.x, 4, big.v.pos.z, 14) && !D.seen(a.x, 4, a.z, 14)) T = 0; }
     const w1 = sin(t * 0.21) * 0.7 + sin(t * 0.13 + 2) * 0.5, hold = sm(38, 54, T) * (1 - sm(206, 216, T)), u0 = max(0, T - 210), s = min(sb + 250, sb - 66 + 45 * sm(0, 54, T) + 1.05 * (u0 < 12 ? u0 * u0 / 24 : u0 - 6)), off = 0.35 * w1 * hold + 3.9 * sm(sb + 80, sb + 100, s), skew = hold * (0.15 + 0.045 * sin(t * 0.17 + 1)) * 1;
     big.at(s + hold * w1 * 0.55, off, skew); big.spd = hold > 0.5 ? 0.15 : 0.95; big.v.mastAngle = 0.12 + 0.76 * sm(18, 52, T) + 0.05 * hold * sin(t * 0.4) + 0.62 * sm(198, 214, T) - 1.38 * sm(272, 330, T); big.v.helm = 0.3 * hold * sin(t * 0.3); big.v.state = 'sail'; shout.x = big.v.pos.x; shout.z = big.v.pos.z; shout.gain = hold * D.day; big.hide(D.day < 0.2);
     // 搖櫓的載貨船往下游走
-    if (sc.run < sb - 185) { if (T > 188 && T < 330 && !D.seen(sc.v.pos.x, 3, sc.v.pos.z, 14)) sc.run = sb + 262 - (T - 188); } else sc.run -= dt * 1.0; const u = sc.run; sc.at(max(u, sb - 186), -3.9 * sm(sb + 82, sb + 100, u) + 0.4 * sm(sb - 20, sb - 40, u)); sc.spd = 1.0; sc.hide(D.day < 0.2 || u < sb - 185);
+    if (sc.run < sb - 185) { if (T > 188 && T < 330 && !D.seen(sc.v.pos.x, 3, sc.v.pos.z, 14)) sc.run = sb + 262 - (T - 188); } else sc.run -= dam(D, sc) ? 0 : dt; const u = sc.run; sc.at(max(u, sb - 186), -3.9 * sm(sb + 82, sb + 100, u) + 0.4 * sm(sb - 20, sb - 40, u)); sc.spd = 1.0; sc.hide(D.day < 0.2 || u < sb - 185);
   });
   // 縴夫拉船:五個人沿南岸的河堤走
   const tow = new Ship(D, 'passengerShip', { seed: 41, mast: 'up' }, { s: sb - 150, off: -7.4, state: 'sail', crew: { skip: ['scull'], n: 9 }, sound: 'boat_tow' }), LV = routes.levee, men = Array.from({ length: 5 }, (_, i) => D.man('boatman', 'haul', { opt: i === 2 ? { variant: 'laborer' } : {} })).filter(Boolean), map = []; for (let s = sb - 200; s <= sb; s += 1) { const p = R.at(s, q); map.push(LV.near(p.x + p.tz * 14, p.z - p.tx * 14)); } for (let k = 0; k < 3; k++) for (let i = 2; i < map.length - 2; i++) map[i] = (map[i - 2] + map[i - 1] + map[i] + map[i + 1] + map[i + 2]) / 5;
   const lev = s => { const u = clamp(s - (sb - 200), 0, map.length - 1.001), i = u | 0; return mix(map[i], map[i + 1], u - i); }, V = 0.46, tm = { id: 'tow', kind: 'trackers', r: 1.2, h: 1 }; let ts = sb - 96, rest = 0, haul = true; const knot = V3(), P = V3(), tp = V3();
   D.rope(out => tow.gone ? null : tow.v.world(tow.b.tow, out), () => knot, { sag: () => haul ? 1.3 : 4.2, radius: 0.016, far: 240, n: 40, shadow: true }); men.forEach(f => D.rope(() => tow.gone ? null : knot, out => out.set(f.x + sin(f.yaw) * -0.12, f.y + 1.28 * f.s, f.z - cos(f.yaw) * 0.12), { sag: 0.10, radius: 0.009, far: 80, n: 10 }));
   D.scenes.push((dt, t, h, ob, mv) => {
-    const go = ts < sb - 46; if (go) ts += V * dt; else { rest += dt; const a = R.at(sb - 150, q); if (rest > 45 && !D.seen(tow.v.pos.x, 4, tow.v.pos.z, 14) && !D.seen(a.x, 4, a.z, 14)) { ts = sb - 150; rest = 0; } } if (go !== haul) { haul = go; men.forEach((f, i) => go ? f.walk('haul', V) : f.play(['stand', 'squat', 'sit_ground', 'stand2', 'squat'][i], { fade: 1 })); }
+    const go = ts < sb - 46 && !dam(D, tow); if (go) ts += V * dt; else { rest += dt; const a = R.at(sb - 150, q); if (rest > 45 && !D.seen(tow.v.pos.x, 4, tow.v.pos.z, 14) && !D.seen(a.x, 4, a.z, 14)) { ts = sb - 150; rest = 0; } } if (go !== haul) { haul = go; men.forEach((f, i) => go ? f.walk('haul', V) : f.play(['stand', 'squat', 'sit_ground', 'stand2', 'squat'][i], { fade: 1 })); }
     tow.at(ts, -7.4, go ? 0.05 : 0); tow.spd = go ? V : 0; tow.v.helm = go ? -0.12 : 0; const l0 = max(2, lev(ts) - 27); men.forEach((f, i) => { const p = LV.at(max(0.5, l0 - i * 1.35), q), o = (i % 2 ? 0.35 : -0.25); f.set(p.x - p.tz * o, nav(D, p.x, p.z), p.z + p.tx * o, atan2(-p.tx, -p.tz)); }); if (men[0]) { const p = LV.at(l0 + 2.4, q); knot.set(p.x, nav(D, p.x, p.z) + 1.25, p.z); tm.x = men[2].x; tm.y = men[2].y; tm.z = men[2].z; tm.speed = go ? V : 0; mv.push(tm); } const off = D.day < 0.2; tow.hide(off); for (const f of men) f.hide(off);
   }); men.forEach(f => f.walk('haul', V, { fade: 0 }));
   // 河灣裡兩條搖櫓的小船繞圈來回,一條舢舨撐篙
@@ -55,10 +55,12 @@ function river(D, sb) {
   D.scenes.push(dt => { for (const b of small) {
     // 大船靠近時,還沒橫過河心的小船先停,已經在河心的趕快划開
     const c = R.at(R.near(b.v.pos.x, b.v.pos.z), q), o = abs((b.v.pos.x - c.x) * -c.tz + (b.v.pos.z - c.z) * c.tx), nx = loop.at(b.u + 9, _w), c2 = R.at(R.near(nx.x, nx.z), q), o2 = abs((nx.x - c2.x) * -c2.tz + (nx.z - c2.z) * c2.tx), d = min(...[big, sc].filter(v => !v.hid).map(v => hypot(b.v.pos.x - v.v.pos.x, b.v.pos.z - v.v.pos.z)), 999), gap = min(...small.filter(v => v !== b).map(v => ((v.u - b.u) % C + C) % C)), press = small.some(v => v !== b && v.flee && ((b.u - v.u) % C + C) % C < 26);   // 後面那條正要讓開大船,前面的也得跟著走
-    b.flee = d < 52 && o < 7.4; const k = min(d < 52 ? (b.flee || press ? 1.7 : o2 < 7.4 ? 0 : 1) : press ? 1.7 : 1, gap < 14 ? 0 : gap < 26 ? (b.flee ? 1 : 0.45) : 1.7); b.k = (b.k ?? 1) + (k - (b.k ?? 1)) * min(1, dt * 0.8); b.u = (b.u + b.vv * b.k * dt) % C; const p = loop.at(b.u, q); b.v.pos.x = p.x; b.v.pos.z = p.z; b.v.yaw = atan2(p.tx, p.tz); b.spd = b.vv * b.k; b.hide(D.day < 0.12); } });
+    b.flee = d < 52 && o < 7.4; const k = dam(D, b) ? 0 : min(d < 52 ? (b.flee || press ? 1.7 : o2 < 7.4 ? 0 : 1) : press ? 1.7 : 1, gap < 14 ? 0 : gap < 26 ? (b.flee ? 1 : 0.45) : 1.7); b.k = (b.k ?? 1) + (k - (b.k ?? 1)) * min(1, dt * 0.8); b.u = (b.u + b.vv * b.k * dt) % C; const p = loop.at(b.u, q); b.v.pos.x = p.x; b.v.pos.z = p.z; b.v.yaw = atan2(p.tx, p.tz); b.spd = b.vv * b.k; b.hide(D.day < 0.12); } });
   D.scenes.push(() => S.water.setBoats(D.vessels.filter(v => !v.hid && !v.gone).map(v => v.v.wake)));
 }
 const nav = (D, x, z) => D.nav.y(x, z), _w = {};
+// 隕石坑的坑緣把河道堵住了(D.dams 由 fx/doom.js 給):船頭前面是土堤就停下來
+const dam = (D, o) => { if (!D.dams?.length || o.gone) return false; const { pos, yaw } = o.v, l = o.b.L / 2 + 2.5, x = pos.x + sin(yaw) * l, z = pos.z + cos(yaw) * l; return D.dams.some(c => hypot(c.x - x, c.z - z) < c.r * 1.3) && D.S.ground.y(x, z) > -1; };
 
 // ── 碼頭卸糧 ──
 function wharf(D, sb) {

@@ -5,16 +5,16 @@ import { attribute, varying, uniform, storage, vec2, vec3, vec4, wgslFn, positio
 import { FT, uCamPos, uTime, N as FN } from '../core/frame.js';
 import { env, wIrr } from '../core/shade.js';
 import { shadowAt } from '../core/shadow.js';
-import { surgeArgs } from './sprites.js';
-import { K, POW, wFire, wSurgeAt } from './state.js';
+import { surgeArgs, wVeil } from './sprites.js';
+import { K, POW, wFire } from './state.js';
 
-const MAXB = 96, PER = 900;
+const MAXB = 160, PER = 900, Q4 = 4;
 export const SPARK = { fire: 0, dirt: 1, water: 2, ember: 3, sand: 4 };
 
 // 亂流:位置相近的一起飄,各自再帶一點相位
 const wTurb = wgslFn(/* wgsl */`
 fn qTurb(p: vec3f, t: f32, h: f32) -> vec3f { return vec3f(sin(p.y * 0.61 + t * 1.35 + h) + 0.55 * sin(p.z * 1.37 - t * 2.3 + h * 2.0) + 0.3 * sin(p.x * 2.9 + t * 4.1), 0.75 * sin(p.z * 0.53 - t * 1.15 + h) + 0.45 * sin(p.x * 1.51 + t * 2.6 + h), sin(p.x * 0.57 + t * 1.2 - h) + 0.55 * sin(p.y * 1.43 + t * 2.0 + h * 1.7) + 0.3 * sin(p.z * 3.1 - t * 3.7)); }`);
-// 一顆在 age 秒時的位置。a0 [噴口, 開始時刻] a1 [種類, 初速, 噴口半徑, 壽命] a2 [地面高, 種類各自的參數, 顆數, 仰角下限]
+// 一顆在 age 秒時的位置。a0 [噴口, 開始時刻] a1 [種類, 初速, 噴口半徑, 壽命] a2 [地面高, 種類各自的參數, 顆數, 仰角下限] z 尺度:長度 ×z、時間 ×√z,同一條公式放大(砂照衝擊波走,不放大)
 const wPath = wgslFn(/* wgsl */`
 fn qPath(a0: vec4f, a1: vec4f, a2: vec4f, R: vec4f, S: vec4f, age: f32) -> vec3f {
   let ty = a1.x; let o = a0.xyz + vec3f(cos(S.w * 6.2831853), 0.15, sin(S.w * 6.2831853)) * a1.z * sqrt(S.y); var th = R.x * 6.2831853; let wind = vec3f(0.86, 0.0, -0.5);
@@ -38,14 +38,14 @@ fn qPath(a0: vec4f, a1: vec4f, a2: vec4f, R: vec4f, S: vec4f, age: f32) -> vec3f
 
 const wSpkV = wgslFn(/* wgsl */`
 fn qSpkV(F: texture_2d<f32>, B: ptr<storage, array<vec4<f32>>, read>, id: u32, q: vec2f, R: vec4f, R2: vec4f, t: f32, sh: f32, cam: vec3f, vr: vec3f, vu: vec3f) -> mat4x4f {
-  let b = id / ${PER}u; let a0 = (*B)[b * 3u]; let a1 = (*B)[b * 3u + 1u]; let a2 = (*B)[b * 3u + 2u]; let ty = a1.x; let off = mat4x4f(vec4f(0.0, -999.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));
+  let b = id / ${PER}u; let a0 = (*B)[b * ${Q4}u]; var a1 = (*B)[b * ${Q4}u + 1u]; let a2 = (*B)[b * ${Q4}u + 2u]; let zz = max((*B)[b * ${Q4}u + 3u].x, 1.0); let ty = a1.x; let off = mat4x4f(vec4f(0.0, -999.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));
   if (f32(id % ${PER}u) >= a2.z) { return off; } var age = t - a0.w; let fire = ty < 0.5; let dirt = ty > 0.5 && ty < 1.5; let water = ty > 1.5 && ty < 2.5; let ember = ty > 2.5 && ty < 3.5; let sand = ty > 3.5; var life = a1.w * select(0.45 + 0.55 * R.w, 0.22 + 0.78 * R2.y * R2.y, fire); if (age < 0.0) { return off; }
   if (ember) { if (age > a2.y) { return off; } let k = (age + R.z * life) / life; age = fract(k) * life; if (floor(k) < 1.0 && R.z * life > t - a0.w + age) { return off; } } if (age > life) { return off; }
   if (fire) { age -= R.z * R.z * a2.y; if (age < 0.0) { return off; } }   // 火星:陸續噴出
-  let dt = min(sh, age); var p = qPath(a0, a1, a2, R, R2, age); let p1 = qPath(a0, a1, a2, R, R2, age - dt); var v = p - p1;   // 快門這段時間走過的一段,畫成一道
-  var sz = 0.020 + 0.034 * R2.z; if (dirt) { sz = 0.018 + 0.13 * pow(R2.z, 3.0); } if (water) { sz = 0.03 + 0.11 * R2.z * R2.z; } if (ember) { sz = 0.014 + 0.024 * R2.z; } if (sand) { sz = 0.030 + 0.12 * R2.z * R2.z; } if (fire && R2.z > 0.94) { sz = 0.040; }
+  let dt = min(sh, age); let zt = select(sqrt(zz), 1.0, sand); let zl = select(zz, 1.0, sand); let b1 = vec4f(a1.x, a1.y * zt / zl, a1.z / zl, a1.w); var p = a0.xyz + (qPath(a0, b1, a2, R, R2, age / zt) - a0.xyz) * zl; let p1 = a0.xyz + (qPath(a0, b1, a2, R, R2, (age - dt) / zt) - a0.xyz) * zl; var v = p - p1;   // 快門這段時間走過的一段,畫成一道
+  var sz = 0.020 + 0.034 * R2.z; if (dirt) { sz = 0.018 + 0.13 * pow(R2.z, 3.0); } if (water) { sz = 0.03 + 0.11 * R2.z * R2.z; } if (ember) { sz = 0.014 + 0.024 * R2.z; } if (sand) { sz = 0.030 + 0.12 * R2.z * R2.z; } if (fire && R2.z > 0.94) { sz = 0.040; } sz *= pow(zz, 0.75);
   var hit = 0.0; let gy = a2.x; if (!ember && p.y < gy + sz * 0.6) { if (water || sand) { return off; } p.y = gy + sz * 0.6; v = vec3f(0.0); hit = 1.0; }
-  let d = distance(p, cam); let w = min(max(sz, d * 0.00055), d * 0.011); var cov = min(sz / w, 1.0) * smoothstep(0.3, 1.6, d); let V = normalize(cam - p); let vs = v - V * dot(v, V); let sl = length(vs); let st = min(sl, select(2.4, 0.5, dirt)); let ax = select(vu, vs / max(sl, 1e-4), st > 0.004); let ay = normalize(cross(ax, V)); if (dirt || sand) { cov *= (w * 1.4) / (w * 1.4 + st * select(0.6, 0.16, sand)); }
+  let d = distance(p, cam); let w = min(max(sz, d * 0.00055), d * 0.011); var cov = min(sz / w, 1.0) * smoothstep(0.3, 1.6, d); let V = normalize(cam - p); let vs = v - V * dot(v, V); let sl = length(vs); let st = min(sl, select(2.4, 0.5, dirt) * zz); let ax = select(vu, vs / max(sl, 1e-4), st > 0.004); let ay = normalize(cross(ax, V)); if (dirt || sand) { cov *= (w * 1.4) / (w * 1.4 + st * select(0.6, 0.16, sand)); }
   let ro = R.z * 20.0 + age * (6.0 * R2.w - 3.0) * (1.0 - hit); var c = q; if (dirt && st < w) { c = vec2f(q.x * cos(ro) - q.y * sin(ro), q.x * sin(ro) + q.y * cos(ro)); }
   var fl = 0.0; if (dirt || water || sand) { let nl = i32(textureLoad(F, vec2i(${K.HEAD}, 0), 0).x); for (var i = 0; i < nl; i++) { let a = textureLoad(F, vec2i(${K.LIGHT} + i * 2, 0), 0); let e = a.xyz - p; let r2 = dot(e, e); let k = max(1.0 - r2 / (a.w * a.w), 0.0); fl += textureLoad(F, vec2i(${K.LIGHT + 1} + i * 2, 0), 0).r * k * k / (r2 + 2.0); } }
   return mat4x4f(vec4f(p - ax * st * 0.5 + ax * c.y * (w + st * 0.5) + ay * c.x * w, 0.0), vec4f(q, age / life, cov), vec4f(ty, R2.z, R.w, age), vec4f(p, fl));
@@ -63,19 +63,19 @@ fn qSpkF(F: texture_2d<f32>, q: vec4f, k: vec4f, sh: f32, up0: vec3f, vL: f32, f
 
 export class Sparks {
   constructor(S) {
-    this.S = S; this.i = 0; const D = this.D = new Float32Array(MAXB * 12), n = MAXB * PER, buf = this.buf = new THREE.StorageBufferAttribute(D, 4), st = storage(buf, 'vec4', MAXB * 3).toReadOnly(), g = this.g = new THREE.InstancedBufferGeometry(), R = new Float32Array(n * 4), R2 = new Float32Array(n * 4), id = new Uint32Array(n); for (let i = 0; i < n * 4; i++) { R[i] = Math.random(); R2[i] = Math.random(); } for (let i = 0; i < n; i++) id[i] = i; for (let i = 0; i < MAXB; i++) D[i * 12 + 3] = 1e9;
+    this.S = S; this.i = 0; const D = this.D = new Float32Array(MAXB * Q4 * 4), n = MAXB * PER, buf = this.buf = new THREE.StorageBufferAttribute(D, 4), st = storage(buf, 'vec4', MAXB * Q4).toReadOnly(), g = this.g = new THREE.InstancedBufferGeometry(), R = new Float32Array(n * 4), R2 = new Float32Array(n * 4), id = new Uint32Array(n); for (let i = 0; i < n * 4; i++) { R[i] = Math.random(); R2[i] = Math.random(); } for (let i = 0; i < n; i++) id[i] = i; for (let i = 0; i < MAXB; i++) D[i * Q4 * 4 + 3] = 1e9;
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.setAttribute('iR', new THREE.InstancedBufferAttribute(R, 4)); g.setAttribute('iS', new THREE.InstancedBufferAttribute(R2, 4)); g.setAttribute('iId', new THREE.InstancedBufferAttribute(id, 1)); g.instanceCount = n; this.uS = uniform(0.02); this.until = 0;
   }
   // 塵牆的貼圖備好之後才建材質
   load() {
-    const { S, g } = this, st = storage(this.buf, 'vec4', MAXB * 3).toReadOnly(), U = S.pipe.u, V = wSpkV({ F: FT, B: st, id: attribute('iId', 'uint'), q: positionGeometry.xy, R: attribute('iR', 'vec4'), R2: attribute('iS', 'vec4'), t: uTime, sh: this.uS, cam: uCamPos, vr: U.right, vu: U.up }).toVar(), P = V.element(0).xyz, clip = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(P, 1)).toVar(), m = new THREE.NodeMaterial(); m.name = 'sparks'; m.lights = m.fog = false; m.transparent = true; m.depthWrite = false; m.side = THREE.DoubleSide; m.vertexNode = clip; m.blending = THREE.CustomBlending; m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor;
-    const C = varying(V.element(3).xyz), L = FT.sample(vec3(0.5 / FN, 0.5, 0).xy).xyz, gd = varying(wSurgeAt({ F: FT, ...surgeArgs(true), uv: vec2(clip.x.div(clip.w).mul(0.5).add(0.5), clip.y.div(clip.w).mul(-0.5).add(0.5)), d: P.distance(uCamPos) })); m.fragmentNode = wSpkF({ F: FT, q: varying(V.element(1)), k: varying(V.element(2)), sh: shadowAt(env.shadow, C, vec3(0, 1, 0), screenCoordinate.xy, 0), up0: varying(wIrr({ F: FT, n: vec3(0, 1, 0) })), vL: varying(C.sub(uCamPos).normalize().dot(L).max(0).pow(6)), fl: varying(V.element(3).w), gd }); const o = this.o = new THREE.Mesh(g, m); o.frustumCulled = false; o.renderOrder = 4; o.visible = false; S.overlay.add(o); return this;
+    const { S, g } = this, st = storage(this.buf, 'vec4', MAXB * Q4).toReadOnly(), U = S.pipe.u, V = wSpkV({ F: FT, B: st, id: attribute('iId', 'uint'), q: positionGeometry.xy, R: attribute('iR', 'vec4'), R2: attribute('iS', 'vec4'), t: uTime, sh: this.uS, cam: uCamPos, vr: U.right, vu: U.up }).toVar(), P = V.element(0).xyz, clip = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(P, 1)).toVar(), m = new THREE.NodeMaterial(); m.name = 'sparks'; m.lights = m.fog = false; m.transparent = true; m.depthWrite = false; m.side = THREE.DoubleSide; m.vertexNode = clip; m.blending = THREE.CustomBlending; m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor;
+    const C = varying(V.element(3).xyz), L = FT.sample(vec3(0.5 / FN, 0.5, 0).xy).xyz, gd = varying(wVeil({ F: FT, ...surgeArgs(true), uv: vec2(clip.x.div(clip.w).mul(0.5).add(0.5), clip.y.div(clip.w).mul(-0.5).add(0.5)), d: P.distance(uCamPos) })); m.fragmentNode = wSpkF({ F: FT, q: varying(V.element(1)), k: varying(V.element(2)), sh: shadowAt(env.shadow, C, vec3(0, 1, 0), screenCoordinate.xy, 0), up0: varying(wIrr({ F: FT, n: vec3(0, 1, 0) })), vL: varying(C.sub(uCamPos).normalize().dot(L).max(0).pow(6)), fl: varying(V.element(3).w), gd }); const o = this.o = new THREE.Mesh(g, m); o.frustumCulled = false; o.renderOrder = 4; o.visible = false; S.overlay.add(o); return this;
   }
   // 一次噴發。type 見 SPARK;v 初速(砂是衝擊波的半徑係數)、r 噴口半徑、life 壽命、n 顆數(最多 900)、low 最低仰角的正弦
-  // high:土石的最高仰角正弦;dur:餘燼持續幾秒、火星陸續噴幾秒;aim:水朝哪個方位潑
-  burst(type, x, y, z, { v = 20, r = 1, life = 2, n = PER, ground = 0, low = 0.05, high = 0, dur = type === 'ember' ? 30 : 0, aim = null, delay = 0 } = {}) {
-    const i = this.i++ % MAXB, t = this.S.time + delay; this.D.set([x, y, z, t, SPARK[type], v, r, life, ground, type === 'dirt' ? high : type === 'water' ? (aim === null ? 0 : 10 + aim) : dur, Math.min(PER, n), low], i * 12); this.buf.needsUpdate = true; this.until = Math.max(this.until, t + (type === 'ember' ? dur : life + dur) + 0.2); return i; }
-  stop(i) { this.D[i * 12 + 9] = Math.min(this.D[i * 12 + 9], this.S.time - this.D[i * 12 + 3] + 0.5); this.buf.needsUpdate = true; }
+  // z:尺度(大隕石),v、r、life 照樣給實際的值;high:土石的最高仰角正弦;dur:餘燼持續幾秒、火星陸續噴幾秒;aim:水朝哪個方位潑
+  burst(type, x, y, z, { v = 20, r = 1, life = 2, n = PER, ground = 0, low = 0.05, high = 0, dur = type === 'ember' ? 30 : 0, aim = null, delay = 0, z: size = 1 } = {}) {
+    const i = this.i++ % MAXB, t = this.S.time + delay; this.D.set([x, y, z, t, SPARK[type], v, r, life, ground, type === 'dirt' ? high : type === 'water' ? (aim === null ? 0 : 10 + aim) : dur, Math.min(PER, n), low, size, 0, 0, 0], i * Q4 * 4); this.buf.needsUpdate = true; this.until = Math.max(this.until, t + (type === 'ember' ? dur : life + dur) + 0.2); return i; }
+  stop(i) { i *= Q4 * 4; this.D[i + 9] = Math.min(this.D[i + 9], this.S.time - this.D[i + 3] + 0.5); this.buf.needsUpdate = true; }
   update() { if (this.o) this.o.visible = this.S.time < this.until; this.uS.value = 0.021 * Math.max(0.3, this.S.slow); }
-  clear() { for (let i = 0; i < MAXB; i++) this.D[i * 12 + 3] = 1e9; this.buf.needsUpdate = true; this.until = 0; }
+  clear() { for (let i = 0; i < MAXB; i++) this.D[i * Q4 * 4 + 3] = 1e9; this.buf.needsUpdate = true; this.until = 0; }
 }

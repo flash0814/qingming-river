@@ -5,7 +5,7 @@ import { attribute, varying, texture, sampler, uniform, vec2, vec3, vec4, float,
 import { FT, uCamPos } from '../core/frame.js';
 import { env, wIrr } from '../core/shade.js';
 import { shadowAt } from '../core/shadow.js';
-import { K, fx, wFire, wSurgeAt } from './state.js';
+import { K, fx, wFire } from './state.js';
 
 const { sin, cos, min, max, exp, sqrt, abs, PI } = Math, CAP = 5200, TAU = PI * 2;
 export const KIND = { blast: 0, smoke: 1, dust: 2, flame: 3, spray: 4 };
@@ -40,6 +40,13 @@ function stand(k, A, B, size) {
 }
 
 // ───── 著色 ─────
+// 透明的東西查自己前面隔了多少塵、煙與火:[前面那些的光, 穿透率],d 離鏡頭多遠。四層之間:平常照距離平均;有蕈狀雲時照指數走(火球是不透明的,一進去就該看不見裡面的東西)
+export const wVeil = wgslFn(/* wgsl */`
+fn qVeil(F: texture_2d<f32>, t0: texture_2d<f32>, t1: texture_2d<f32>, t2: texture_2d<f32>, t3: texture_2d<f32>, s: sampler, uv: vec2f, d: f32, Z: vec4f) -> vec4f {
+  let e = vec4f(0.0, 0.0, 0.0, 1.0); let on = textureLoad(F, vec2i(${K.RINGN}, 0), 0); if (on.x + on.y < 0.5) { return e; } var a = textureSampleLevel(t0, s, uv, 0.0); if (d < Z.x) { return mix(e, a, smoothstep(Z.x * 0.3, Z.x, d)); }
+  var b = textureSampleLevel(t1, s, uv, 0.0); var f = (d - Z.x) / (Z.y - Z.x); if (d >= Z.y) { a = b; b = textureSampleLevel(t2, s, uv, 0.0); f = (d - Z.y) / (Z.z - Z.y); if (d >= Z.z) { a = b; b = textureSampleLevel(t3, s, uv, 0.0); f = clamp((d - Z.z) / max(45.0, (Z.z - Z.y) * 1.5), 0.0, 1.0); } }
+  if (on.z < 0.5) { return mix(a, b, f); } let r = clamp(b.a / max(a.a, 1e-4), 1e-3, 1.0); let t = pow(r, f); return vec4f(mix(a.rgb, b.rgb, select(f, (1.0 - t) / (1.0 - r), r < 0.98)), a.a * t);
+}`);
 const wSprV = wgslFn(/* wgsl */`
 fn qSprV(F: texture_2d<f32>, q: vec2f, A: vec4f, B: vec4f, D: vec4f, cam: vec3f, vr: vec3f, vu: vec3f, G: vec4f) -> mat4x4f {
   // D.xyz 有方向時沿著它拉長(火尾),否則立著(D.w = 1)或正對鏡頭(D.w = 0)
@@ -69,8 +76,8 @@ fn qSprF(F: texture_2d<f32>, t: texture_2d_array<f32>, s: sampler, dt: texture_d
     let av = (a.r + a.g + b.g + b.b) * 0.25; lit = C.rgb * 0.3183 * (S * sh * qSix(l, a.rgb, b.rgb) * 2.1 + (up * a.b * 0.55 + dn * b.r * 0.35 + sd * av * 0.55) + fc * qSix(fl, a.rgb, b.rgb) * 1.1);
   }
   em *= smoothstep(0.02, 0.32, al);   // 圖集把自發光往外擴了一圈,免得縮小時有黑邊;這裡照不透明度收回來
-  al = clamp(al * B.w, 0.0, 1.0) * soft; let gd = qSurgeAt(F, g0, g1, g2, g3, gs, px / dim, d, Z); return vec4f((lit * al + qFire(clamp(em, 0.0, 1.0)) * C.w * B.w * soft) * gd.a + gd.rgb * al, al);
-}`, [wSix, wFire, wSurgeAt]);
+  al = clamp(al * B.w, 0.0, 1.0) * soft; let gd = qVeil(F, g0, g1, g2, g3, gs, px / dim, d, Z); return vec4f((lit * al + qFire(clamp(em, 0.0, 1.0)) * C.w * B.w * soft) * gd.a + gd.rgb * al, al);
+}`, [wSix, wFire, wVeil]);
 
 export const surgeArgs = short => { const t = fx.surge.tex.map(x => texture(x)), k = short ? 't' : 'g'; return { [k + 0]: t[0], [k + 1]: t[1], [k + 2]: t[2], [k + 3]: t[3], [short ? 's' : 'gs']: sampler(fx.surge.tex[0]), Z: fx.surge.Z }; };   // 查塵牆要的貼圖
 
@@ -91,9 +98,9 @@ export class Sprites {
 
   // 一道衝擊波從 (x, z) 掃出去:在它之前就有的火團與煙被推開、吹散。R(秒) 是前緣半徑
   blow(x, z, R) { this.now = (this.now + 1) & 255; this.wash = { x, z, R, t: 0, gen: this.now }; }
-  // 放一顆。回傳編號(滿了就 -1)
+  // 放一顆。回傳編號。滿了就隨手挑十幾顆,讓最老的那顆讓位(新的爆炸不能缺一角);都還很新才放棄,回傳 -1
   add(kind, x, y, z, { vx = 0, vy = 0, vz = 0, size = 3, grow = size, rot = Math.random() * TAU, spin = 0, life = 3, from = 0, to = 63, color = [1, 1, 1], glow = 0, alpha = 1, drag = 0.6, lift = 0, wind = 0, axis = null, live = false, hook = null, delay = 0 } = {}) {
-    if (this.n >= CAP) return -1; const i = this.n++, { p, v, s, t, c, o, d } = this; p[i * 3] = x; p[i * 3 + 1] = y; p[i * 3 + 2] = z; v[i * 3] = vx; v[i * 3 + 1] = vy; v[i * 3 + 2] = vz; s.set([size, grow, rot, spin], i * 4); t.set([-delay, life, from, to], i * 4); c.set([color[0], color[1], color[2], glow], i * 4); o.set([alpha, drag, lift, wind], i * 4); d.set(axis ? [axis[0], axis[1], axis[2], 0] : [0, 0, 0, kind === 'dust' || kind === 'flame' || kind === 'spray' ? 1 : 0], i * 4); this.k[i] = KIND[kind]; this.gen[i] = this.now; this.hook[i] = hook; this.ax[i] = live ? axis : null; return i;
+    let i = this.n; if (i < CAP) this.n++; else { let m = 0.25; i = -1; for (let j = 0; j < 16; j++) { const r = Math.random() * CAP | 0, q = this.t[r * 4] / this.t[r * 4 + 1]; if (this.k[r] !== 3 && !this.hook[r] && q > m) { m = q; i = r; } } if (i < 0) return -1; } const { p, v, s, t, c, o, d } = this; p[i * 3] = x; p[i * 3 + 1] = y; p[i * 3 + 2] = z; v[i * 3] = vx; v[i * 3 + 1] = vy; v[i * 3 + 2] = vz; s.set([size, grow, rot, spin], i * 4); t.set([-delay, life, from, to], i * 4); c.set([color[0], color[1], color[2], glow], i * 4); o.set([alpha, drag, lift, wind], i * 4); d.set(axis ? [axis[0], axis[1], axis[2], 0] : [0, 0, 0, kind === 'dust' || kind === 'flame' || kind === 'spray' ? 1 : 0], i * 4); this.k[i] = KIND[kind]; this.gen[i] = this.now; this.hook[i] = hook; this.ax[i] = live ? axis : null; return i;
   }
   #move(a, b) { const { p, v, s, t, c, o, d } = this; for (const [A, w] of [[p, 3], [v, 3], [s, 4], [t, 4], [c, 4], [o, 4], [d, 4]]) A.copyWithin(a * w, b * w, b * w + w); this.k[a] = this.k[b]; this.gen[a] = this.gen[b]; this.hook[a] = this.hook[b]; this.ax[a] = this.ax[b]; }
 

@@ -95,8 +95,10 @@ const _dummy3d = (() => { const t = new THREE.Data3DTexture(new Uint8Array([128,
 export const visTex = texture3D(_dummy3d);
 const _dark3d = (() => { const t = new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })();
 export const lampTex = texture3D(_dark3d);
-// 燒過的痕跡(fx/blaze.js):半公尺一格,r 焦的程度、g 還紅著的程度。平常是一張小空圖
-export const charTex = texture3D((() => { const t = new THREE.Data3DTexture(new Uint8Array(128 * 46 * 128 * 2), 128, 46, 128); t.format = THREE.RGFormat; t.type = THREE.UnsignedByteType; t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true; return t; })()), charU = { org: uniform(new THREE.Vector4()), size: uniform(new THREE.Vector4(1, 1, 1, 0)) };
+// 燒過的痕跡(fx/blaze.js):半公尺一格(場面大就放大),r 焦的程度、g 還紅著的程度。平常是空的。charU.org 的 w 是一格幾公尺
+export const charTex = texture3D((() => { const t = new THREE.Data3DTexture(new Uint8Array(224 * 44 * 224 * 2), 224, 44, 224); t.format = THREE.RGFormat; t.type = THREE.UnsignedByteType; t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true; return t; })()), charU = { org: uniform(new THREE.Vector4()), size: uniform(new THREE.Vector4(1, 1, 1, 0)) };
+// 焦痕圖(fx/scar.js):整張地圖一張,0.4 公尺一格。scarU:[有沒有, 現在第幾秒, 0, 0]
+export const scarTex = texture((() => { const t = new THREE.StorageTexture(1600, 1000); t.format = THREE.RGBAFormat; t.type = THREE.HalfFloatType; t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; return t; })()), scarU = uniform(new THREE.Vector4());
 // 濃煙的影子:從這一點朝太陽走,進到煙的範圍時,前面還有多少煙擋著(fx/plume.js 每一步算好存成體積)
 export const plumeTex = texture3D(_dummy3d), plumeU = { org: uniform(new THREE.Vector4()), size: uniform(new THREE.Vector4(1, 1, 1, 0)) };
 const wPlumeSun = wgslFn(/* wgsl */`
@@ -125,7 +127,7 @@ export function lit({ wp, prev = null, albedo, rough = float(0.8), metal = float
     const V = uCamPos.sub(P).normalize().toVar();
     let nn = normal; if (flip) nn = nn.mul(float(frontFacing).mul(2).sub(1));
     const N = nn.normalize().toVar();
-    const bn = burn ? wBurn({ F: FT, P, A: vec3(albedo), R: float(rough).clamp(0.04, 1), ct: charTex, cs: sampler(charTex), O: charU.org, D: charU.size }).toVar() : null;   // 燒焦、餘燼
+    const bn = burn ? wBurn({ F: FT, P, A0: vec3(albedo), R: float(rough).clamp(0.04, 1), ct: charTex, cs: sampler(charTex), O: charU.org, D: charU.size, sc: scarTex, ss: sampler(scarTex), W: scarU }).toVar() : null;   // 燒焦、餘燼
     const A = (burn ? bn.element(0).xyz : vec3(albedo)).toVar(), R = (burn ? bn.element(0).w : float(rough).clamp(0.04, 1)).toVar(), M = float(metal).toVar(), T = float(trans).toVar(), O = float(ao).toVar();
     const sh = shadowAt(env.shadow, P, N, px, shadowQ).mul(wPlumeSun({ t: plumeTex, s: sampler(plumeTex), P, F: FT, O: plumeU.org, D: plumeU.size })).toVar();
     const vs = (vis ?? wVis({ t: visTex, s: sampler(visTex), p: P, n: N, mn: env.visMin, sz: env.visSize, on: env.visOn })).toVar();

@@ -12,7 +12,7 @@ export class Brigade {
 
   // 召集:離鏡頭看得到的那一側最近的十來個壯丁
   muster() {
-    const { doom } = this, c = doom.c, v = this.S.view.pos, a0 = atan2(v.x - c.x, v.z - c.z) + (random() < 0.5 ? 0.7 : -0.7), mx = c.x + sin(a0) * 40, mz = c.z + cos(a0) * 40; if (this.L.length || !doom.fires.length) return;
+    const { doom } = this, c = doom.c, v = this.S.view.pos, a0 = atan2(v.x - c.x, v.z - c.z) + (random() < 0.5 ? 0.7 : -0.7), far = 40 * doom.Z, mx = c.x + sin(a0) * far, mz = c.z + cos(a0) * far; if (this.L.length || !doom.fires.length) return;
     const P = doom.panic.L.filter(a => !a.stuck && a.f.kind !== 'child' && !a.old && !a.w && !a.robe && (a.st === 'slow' || a.st === 'watch' || a.st === 'run') && hypot(a.x - c.x, a.z - c.z) > 18).sort((a, b) => hypot(a.x - mx, a.z - mz) - hypot(b.x - mx, b.z - mz)).slice(0, TEAM); if (P.length < 3) return;
     for (const a of P) { a.st = 'aid'; a.aid = 'go'; a.t = 0; a.v ||= 0; a.sp = R(3.0, 3.9); this.#run(a, true); this.L.push(a); } this.next = 0; doom.emit('brigade', P.length);
   }
@@ -20,10 +20,10 @@ export class Brigade {
 
   // 每隔幾秒重算一次「到最近的火」的流場,分幾幀算完再換上
   *#field() {
-    const P = this.doom.panic, cost = P.cost.slice(), S0 = [], F = new Float32Array(N * N), gx = new Float32Array(N * N), gz = new Float32Array(N * N), { x0, z0 } = P; for (const o of this.doom.fires) { if (o.k !== undefined && o.t > 3 && o.k < 0.1) continue; const big = o.size > 1.9, r0 = o.size * 0.8 + 1.7, r1 = r0 + (big ? 3.6 : 1.7), v0 = max(0, 2.4 - o.size) * 9, w = Math.ceil(r1), ci = Math.round(o.x) - x0, cj = Math.round(o.z) - z0; for (let j = -w; j <= w; j++) for (let i = -w; i <= w; i++) { const u = ci + i, v = cj + j, d = hypot(i, j); if (u < 0 || v < 0 || u >= N || v >= N || d > r1) continue; const k = v * N + u; if (cost[k] < 0) continue; if (d < r0) cost[k] += 14; else if (cost[k] < (big ? 4.6 : 3.4)) S0.push([k, v0 + (cost[k] > 3.4 ? 3 : 0)]); } } yield;   // 小火的起始代價高:先救大火
+    const P = this.doom.panic, cost = P.cost.slice(), S0 = [], F = new Float32Array(N * N), gx = new Float32Array(N * N), gz = new Float32Array(N * N), { x0, z0, g } = P; for (const o of this.doom.fires) { if (o.k !== undefined && o.t > 3 && o.k < 0.1) continue; const big = o.size > 1.9, r0 = o.size * 0.8 + 1.7, r1 = r0 + (big ? 3.6 : 1.7), v0 = max(0, 2.4 - o.size) * 9, w = Math.ceil(r1 / g), ci = Math.round((o.x - x0) / g), cj = Math.round((o.z - z0) / g); for (let j = -w; j <= w; j++) for (let i = -w; i <= w; i++) { const u = ci + i, v = cj + j, d = hypot(i, j) * g; if (u < 0 || v < 0 || u >= N || v >= N || d > r1) continue; const k = v * N + u; if (cost[k] < 0) continue; if (d < r0) cost[k] += 14; else if (cost[k] < (big ? 4.6 : 3.4)) S0.push([k, v0 + (cost[k] > 3.4 ? 3 : 0)]); } } yield;   // 小火的起始代價高:先救大火
     if (!S0.length) return null; yield* solve(cost, S0.filter(s => cost[s[0]] < 14), F, gx, gz, 5000); return { F, gx, gz };
   }
-  #at(x, z) { const P = this.doom.panic, i = Math.round(x) - P.x0, j = Math.round(z) - P.z0; if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1) return -1; return j * N + i; }
+  #at(x, z) { const P = this.doom.panic, i = Math.round((x - P.x0) / P.g), j = Math.round((z - P.z0) / P.g); if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1) return -1; return j * N + i; }
 
   // 潑出去的水:一片水珠朝火飛,火小一圈,冒出白汽
   #splash(a, o) {
